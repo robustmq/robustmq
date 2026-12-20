@@ -16,6 +16,7 @@ use crate::core::error::NatsBrokerError;
 use crate::nats::subscribe::subject_message_tag;
 use crate::push::common::{adaptive_sleep, should_stop, BATCH_SIZE};
 use crate::push::manager::NatsSubscribeManager;
+use crate::push::parse::{ParseAction, ParseSubscribeData, SubscribeSource};
 use bytes::Bytes;
 use dashmap::DashMap;
 use metadata_struct::nats::subscriber::NatsSubscriber;
@@ -179,6 +180,7 @@ impl FanoutPushManager {
         };
 
         let mut pushed = 0;
+        let mut auto_unsubscribed = false;
         for record in &records {
             match send_packet(
                 &self.connection_manager,
@@ -189,7 +191,30 @@ impl FanoutPushManager {
             )
             .await
             {
-                Ok(()) => pushed += 1,
+                Ok(()) => {
+                    pushed += 1;
+                    if self
+                        .subscribe_manager
+                        .record_delivered(subscriber.connect_id, &subscriber.sid)
+                    {
+                        if let Some(subscribe) = self
+                            .subscribe_manager
+                            .get_subscribe(subscriber.connect_id, &subscriber.sid)
+                        {
+                            self.subscribe_manager
+                                .send_parse_event(ParseSubscribeData::new_subscribe(
+                                    ParseAction::Remove,
+                                    SubscribeSource::NatsCore,
+                                    subscribe,
+                                ))
+                                .await;
+                            self.subscribe_manager
+                                .remove_subscribe(subscriber.connect_id, &subscriber.sid);
+                        }
+                        auto_unsubscribed = true;
+                        break;
+                    }
+                }
                 Err(NatsBrokerError::ConnectionNotFound(_)) => {
                     return Err(NatsBrokerError::ConnectionNotFound(subscriber.connect_id));
                 }
@@ -201,6 +226,7 @@ impl FanoutPushManager {
                 }
             }
         }
+        let _ = auto_unsubscribed;
 
         consumer.advance();
         Ok(pushed)

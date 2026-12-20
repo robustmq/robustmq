@@ -32,7 +32,7 @@ RobustMQ has a **fundamental difference** from native Kafka here:
 |---|---|---|
 | Storage form | Stores the compressed RecordBatch as-is | Stores **protocol-neutral, decoded records** |
 | Fetch | zero-copy, returns the original batch | Reads records and **reframes** them into a RecordBatch |
-| Compression | Preserves the producer's compression encoding | Consumer side always returns **uncompressed** records |
+| Compression | Preserves the producer's compression encoding | Original compression is not kept; Fetch re-encodes per the topic's `compression.type` (uncompressed by default) |
 
 The reason: the storage layer is designed to keep protocol-neutral records so compatible alternate views can be implemented without storing one protocol's private batch format. This does not automatically make Kafka and MQTT topic namespaces interchangeable; the handlers still need a compatible mapping. The cost is giving up Kafka's zero-copy and compression pass-through (see [Compatibility & Limitations](./Compatibility-and-Limitations.md)).
 

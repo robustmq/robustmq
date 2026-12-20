@@ -47,6 +47,22 @@ pub fn ban_log_prefix_key_by_tenant(tenant: &str) -> String {
     format!("{}ban_log/{}/", PREFIX_BROKER, tenant)
 }
 
+// mq9 / NATS security audit log. `seq` disambiguates same-millisecond records.
+pub fn mq9_audit_log_key(tenant: &str, create_time: u128, seq: u64) -> String {
+    format!(
+        "{}mq9_audit/{}/{:020}/{:010}",
+        PREFIX_BROKER, tenant, create_time, seq
+    )
+}
+
+pub fn mq9_audit_log_prefix_key() -> String {
+    format!("{}mq9_audit/", PREFIX_BROKER)
+}
+
+pub fn mq9_audit_log_prefix_key_by_tenant(tenant: &str) -> String {
+    format!("{}mq9_audit/{}/", PREFIX_BROKER, tenant)
+}
+
 // Slow-subscription audit log.
 pub fn slow_sub_log_key(tenant: &str, client_id: &str, topic_name: &str) -> String {
     format!(

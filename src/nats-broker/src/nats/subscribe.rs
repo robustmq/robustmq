@@ -142,12 +142,29 @@ pub async fn process_sub(
 pub async fn process_unsub(
     ctx: &NatsProcessContext,
     sid: &str,
-    _max_msgs: Option<u32>,
+    max_msgs: Option<u32>,
 ) -> Result<(), NatsPacket> {
     if broker_config().nats_runtime.auth_required && !ctx.cache_manager.is_login(ctx.connect_id) {
         return Err(NatsPacket::Err(
             NatsProtocolError::AuthorizationViolation.message(),
         ));
+    }
+
+    // `UNSUB <sid> <max_msgs>` with max_msgs > 0 is an auto-unsubscribe: keep
+    // the subscription until that many more messages have been delivered.
+    // `max_msgs = None` or 0 unsubscribes immediately.
+    if let Some(max_msgs) = max_msgs {
+        if max_msgs > 0 {
+            if ctx
+                .subscribe_manager
+                .get_subscribe(ctx.connect_id, sid)
+                .is_some()
+            {
+                ctx.subscribe_manager
+                    .set_unsub_max_msgs(ctx.connect_id, sid, max_msgs);
+            }
+            return Ok(());
+        }
     }
 
     if let Some(subscribe) = ctx.subscribe_manager.get_subscribe(ctx.connect_id, sid) {

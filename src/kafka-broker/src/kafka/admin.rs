@@ -20,13 +20,17 @@ use kafka_protocol::messages::alter_replica_log_dirs_response::{
     AlterReplicaLogDirPartitionResult, AlterReplicaLogDirTopicResult, AlterReplicaLogDirsResponse,
 };
 use kafka_protocol::messages::describe_log_dirs_response::DescribeLogDirsResponse;
+use kafka_protocol::messages::describe_producers_response::{
+    PartitionResponse as DescribeProducersPartitionResponse,
+    TopicResponse as DescribeProducersTopicResponse,
+};
 use kafka_protocol::messages::elect_leaders_response::ElectLeadersResponse;
 use kafka_protocol::messages::list_partition_reassignments_response::ListPartitionReassignmentsResponse;
 use kafka_protocol::messages::update_features_response::UpdatableFeatureResult;
 use kafka_protocol::messages::{
     AlterPartitionReassignmentsRequest, AlterReplicaLogDirsRequest, DescribeLogDirsRequest,
-    DescribeProducersRequest, ElectLeadersRequest, ListPartitionReassignmentsRequest,
-    UpdateFeaturesRequest, UpdateFeaturesResponse,
+    DescribeProducersRequest, DescribeProducersResponse, ElectLeadersRequest,
+    ListPartitionReassignmentsRequest, UpdateFeaturesRequest, UpdateFeaturesResponse,
 };
 use kafka_protocol::protocol::StrBytes;
 use protocol::kafka::packet::KafkaPacket;
@@ -163,6 +167,61 @@ pub fn process_update_features(req: &UpdateFeaturesRequest) -> Option<KafkaPacke
     ))
 }
 
-pub fn process_describe_producers(_req: &DescribeProducersRequest) -> Option<KafkaPacket> {
-    None
+/// DescribeProducers(61) reports active idempotent/transactional producer
+/// states per partition. RobustMQ does not currently track producer state for
+/// this API (transactions are not implemented), so it answers with an empty
+/// producer list for every requested partition instead of dropping the request
+/// (which made clients wait until timeout).
+pub fn process_describe_producers(req: &DescribeProducersRequest) -> Option<KafkaPacket> {
+    let topics = req
+        .topics
+        .iter()
+        .map(|topic| {
+            let partitions = topic
+                .partition_indexes
+                .iter()
+                .map(|partition_index| {
+                    DescribeProducersPartitionResponse::default()
+                        .with_partition_index(*partition_index)
+                        .with_error_code(0)
+                        .with_active_producers(Vec::new())
+                })
+                .collect();
+            DescribeProducersTopicResponse::default()
+                .with_name(topic.name.clone())
+                .with_partitions(partitions)
+        })
+        .collect();
+
+    Some(KafkaPacket::DescribeProducersResponse(
+        DescribeProducersResponse::default().with_topics(topics),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::process_describe_producers;
+    use kafka_protocol::messages::describe_producers_request::TopicRequest;
+    use kafka_protocol::messages::{DescribeProducersRequest, TopicName};
+    use kafka_protocol::protocol::StrBytes;
+    use protocol::kafka::packet::KafkaPacket;
+
+    #[test]
+    fn describe_producers_echoes_requested_partitions_with_empty_producers() {
+        let req = DescribeProducersRequest::default().with_topics(vec![TopicRequest::default()
+            .with_name(TopicName(StrBytes::from_static_str("orders")))
+            .with_partition_indexes(vec![0, 2])]);
+
+        let Some(KafkaPacket::DescribeProducersResponse(resp)) = process_describe_producers(&req)
+        else {
+            panic!("expected DescribeProducersResponse");
+        };
+        assert_eq!(resp.topics.len(), 1);
+        assert_eq!(resp.topics[0].name.as_str(), "orders");
+        assert_eq!(resp.topics[0].partitions.len(), 2);
+        assert_eq!(resp.topics[0].partitions[0].partition_index, 0);
+        assert_eq!(resp.topics[0].partitions[1].partition_index, 2);
+        assert_eq!(resp.topics[0].partitions[0].error_code, 0);
+        assert!(resp.topics[0].partitions[0].active_producers.is_empty());
+    }
 }

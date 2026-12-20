@@ -206,7 +206,7 @@ pub fn publish_data(cli: &Client, message: Message, is_err: bool) {
     if is_err {
         assert!(err.is_err());
     } else {
-        assert!(err.is_ok());
+        assert!(err.is_ok(), "publish failed: {:?}", err.err());
     }
 }
 

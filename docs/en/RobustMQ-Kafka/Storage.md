@@ -50,17 +50,17 @@ On a batch write the engine reads the shard's current latest offset as the start
 This is the crux of the difference from native Kafka:
 
 - **Produce (write)**: the `RecordBatch` is fully decoded and flattened into individual records before storage (producer identity is taken from the batch's first record for idempotence checks).
-- **Fetch (read)**: records read from storage are **re-encoded** into a **v2, uncompressed** `RecordBatch` returned to the client.
+- **Fetch (read)**: records read from storage are **re-encoded** into a **v2** `RecordBatch` returned to the client (uncompressed by default; compressed with gzip/snappy/lz4/zstd when the topic sets `compression.type`).
 
 ## Differences from native Kafka, and why
 
 | Aspect | Native Kafka | RobustMQ |
 |---|---|---|
 | Storage unit | stores the compressed RecordBatch as-is | protocol-neutral decoded records |
-| Fetch path | zero-copy, ships the raw batch | reads records, reframes into a v2 uncompressed RecordBatch |
-| Compression | preserves client compression | does not retain the original compressed batch |
+| Fetch path | zero-copy, ships the raw batch | reads records, reframes into a v2 RecordBatch (compressed per `compression.type`) |
+| Compression | preserves client compression | does not retain the original compressed batch; re-compresses on Fetch when `compression.type` is set |
 | Multi-protocol | Kafka only | Shared physical storage; alternate protocol views require explicit compatible mappings |
 
-**Why this design?** RobustMQ's goal is "one data, multiple protocol views." If it stored Kafka's private compressed batches as-is, a compatible alternate protocol view could not read the same records. Reframing per Fetch is a deliberate trade — it enables that storage-level interoperability when mappings align, at the cost of Kafka's zero-copy and compression pass-through.
+**Why this design?** RobustMQ's goal is "one data, multiple protocol views." If it stored Kafka's private compressed batches as-is, a compatible alternate protocol view could not read the same records. Reframing per Fetch is a deliberate trade — it enables that storage-level interoperability when mappings align, at the cost of Kafka's zero-copy and compression pass-through (compression can still be re-applied on Fetch via the topic's `compression.type`).
 
 > Related: low-watermark advancement and record deletion in [DeleteRecords](./DeleteRecords.md); overall layering in [System Architecture](./SystemArchitecture.md).

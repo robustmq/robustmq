@@ -39,6 +39,7 @@ use kafka_protocol::messages::{
     IncrementalAlterConfigsRequest, IncrementalAlterConfigsResponse,
 };
 use kafka_protocol::protocol::StrBytes;
+use kafka_protocol::records::Compression;
 use protocol::kafka::packet::KafkaPacket;
 use protocol::meta::meta_service_common::{GetResourceConfigRequest, SetResourceConfigRequest};
 use storage_adapter::driver::StorageDriverManager;
@@ -110,6 +111,60 @@ pub async fn store_topic_configs(
             "Kafka CreateTopics failed to persist configs for '{}': {}",
             topic_name, e
         );
+    }
+}
+
+/// Load the stored dynamic config map for a topic (empty when never set or
+/// when the config store cannot be reached).
+pub async fn get_topic_config_map(
+    sdm: &Arc<StorageDriverManager>,
+    topic_name: &str,
+) -> HashMap<String, String> {
+    let (resource_key, _) = resource_key_and_validator(ConfigResourceType::Topic, topic_name);
+    let client_pool = &sdm.engine_storage_handler.client_pool;
+    let addrs = broker_config().get_meta_service_addr();
+    match get_resource_config(
+        client_pool,
+        &addrs,
+        GetResourceConfigRequest {
+            resources: resource_key,
+        },
+    )
+    .await
+    {
+        Ok(reply) if reply.config.is_empty() => HashMap::new(),
+        Ok(reply) => match deserialize(&reply.config) {
+            Ok(map) => map,
+            Err(e) => {
+                warn!(
+                    "Kafka failed to decode stored topic config for '{}': {}",
+                    topic_name, e
+                );
+                HashMap::new()
+            }
+        },
+        Err(e) => {
+            warn!(
+                "Kafka failed to read stored topic config for '{}': {}",
+                topic_name, e
+            );
+            HashMap::new()
+        }
+    }
+}
+
+/// Map a topic's `compression.type` value to the Kafka wire compression codec.
+///
+/// `producer` (the Kafka default) cannot be preserved because the storage
+/// layer keeps decoded records rather than the producer's compressed batch, so
+/// it behaves like `uncompressed` here.
+pub fn parse_topic_compression(value: Option<&str>) -> Compression {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("gzip") => Compression::Gzip,
+        Some("snappy") => Compression::Snappy,
+        Some("lz4") => Compression::Lz4,
+        Some("zstd") => Compression::Zstd,
+        _ => Compression::None,
     }
 }
 
@@ -748,5 +803,24 @@ mod tests {
         );
 
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn parse_topic_compression_supports_all_kafka_codecs() {
+        use super::parse_topic_compression;
+        assert_eq!(parse_topic_compression(Some("gzip")), Compression::Gzip);
+        assert_eq!(parse_topic_compression(Some("snappy")), Compression::Snappy);
+        assert_eq!(parse_topic_compression(Some("lz4")), Compression::Lz4);
+        assert_eq!(parse_topic_compression(Some("zstd")), Compression::Zstd);
+        assert_eq!(parse_topic_compression(Some("GZIP")), Compression::Gzip);
+        assert_eq!(
+            parse_topic_compression(Some("uncompressed")),
+            Compression::None
+        );
+        // "producer" cannot be preserved across decoded storage; falls back to
+        // uncompressed. Unknown / missing values do the same.
+        assert_eq!(parse_topic_compression(Some("producer")), Compression::None);
+        assert_eq!(parse_topic_compression(Some("bogus")), Compression::None);
+        assert_eq!(parse_topic_compression(None), Compression::None);
     }
 }

@@ -17,6 +17,7 @@ pub mod common;
 pub mod core;
 pub mod grpc;
 pub mod http;
+pub mod kafka;
 pub mod meta;
 pub mod mqtt;
 pub mod network;
@@ -35,6 +36,7 @@ pub fn init_metrics() {
     meta::raft::init();
     network::init();
     storage_engine::init();
+    kafka::init();
 }
 
 #[cfg(test)]
@@ -48,5 +50,6 @@ mod tests {
         assert!(crate::core::server::dump_metrics().contains("mqtt_connections_count"));
         assert!(crate::core::server::dump_metrics().contains("tokio_runtime_queue_depth"));
         assert!(crate::core::server::dump_metrics().contains("storage_engine_ops"));
+        assert!(crate::core::server::dump_metrics().contains("kafka_requests_total"));
     }
 }

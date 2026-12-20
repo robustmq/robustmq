@@ -199,13 +199,16 @@ pub async fn send_publish_packet_to_client(
         QoS::AtLeastOnce => {
             let (wait_puback_sx, wait_ack_rx) = mpsc::channel(1);
             let pkid = sub_pub_param.p_kid;
+            // Move the sender into the shared map so it is the only holder of
+            // the channel. Disconnect cleanup can then drop the entry and wake
+            // the waiter immediately.
             cache_manager
                 .pkid_manager
                 .add_publish_to_client_qos_ack_data(
                     &sub_pub_param.client_id,
                     pkid,
                     QosAckPacketInfo {
-                        sx: wait_puback_sx.clone(),
+                        sx: wait_puback_sx,
                         create_time: now_millis(),
                     },
                 );
@@ -235,7 +238,7 @@ pub async fn send_publish_packet_to_client(
                     &sub_pub_param.client_id,
                     pkid,
                     QosAckPacketInfo {
-                        sx: wait_ack_sx.clone(),
+                        sx: wait_ack_sx,
                         create_time: now_millis(),
                     },
                 );
@@ -444,6 +447,7 @@ pub async fn wait_pub_ack(
 ) -> ResultMqttBrokerError {
     let mut stop_recv = stop_sx.subscribe();
     let mut resend_times = 0usize;
+    ensure_push_target_connected(metadata_cache, &sub_pub_param.client_id)?;
     loop {
         select! {
             val = stop_recv.recv() => {
@@ -464,11 +468,12 @@ pub async fn wait_pub_ack(
                         }
                     }
                     Ok(None) => {
-                        return Err(MqttBrokerError::CommonError(
-                            "wait_pub_ack channel closed before receiving PubAck".to_string(),
+                        return Err(MqttBrokerError::ConnectionNullSkipPushMessage(
+                            sub_pub_param.client_id.clone(),
                         ));
                     }
                     Err(_) => {
+                        ensure_push_target_connected(metadata_cache, &sub_pub_param.client_id)?;
                         if resend_times >= QOS_ACK_RESEND_MAX_RETRIES {
                             return Err(MqttBrokerError::OperationTimeout(
                                 ACK_WAIT_TIMEOUT_SECS,
@@ -488,6 +493,22 @@ pub async fn wait_pub_ack(
             }
         }
     }
+}
+
+/// Returns an error when the client currently has no active connection.
+///
+/// The push waiters use this to stop early instead of waiting out the ack
+/// timeout and resend retries for a client that has already disconnected.
+fn ensure_push_target_connected(
+    cache_manager: &Arc<MQTTCacheManager>,
+    client_id: &str,
+) -> ResultMqttBrokerError {
+    if cache_manager.get_connect_id(client_id).is_none() {
+        return Err(MqttBrokerError::ConnectionNullSkipPushMessage(
+            client_id.to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn build_dup_publish_param(
@@ -520,6 +541,7 @@ pub async fn wait_pub_rec(
 ) -> Result<mpsc::Receiver<QosAckPackageData>, MqttBrokerError> {
     let mut stop_recv = stop_sx.subscribe();
     let mut resend_times = 0usize;
+    ensure_push_target_connected(metadata_cache, &sub_pub_param.client_id)?;
     loop {
         select! {
             val = stop_recv.recv() => {
@@ -540,11 +562,12 @@ pub async fn wait_pub_rec(
                         }
                     }
                     Ok(None) => {
-                        return Err(MqttBrokerError::CommonError(
-                            "wait_pub_rec channel closed before receiving PubRec".to_string(),
+                        return Err(MqttBrokerError::ConnectionNullSkipPushMessage(
+                            sub_pub_param.client_id.clone(),
                         ));
                     }
                     Err(_) => {
+                        ensure_push_target_connected(metadata_cache, &sub_pub_param.client_id)?;
                         if resend_times >= QOS_ACK_RESEND_MAX_RETRIES {
                             return Err(MqttBrokerError::OperationTimeout(
                                 ACK_WAIT_TIMEOUT_SECS,
@@ -572,6 +595,7 @@ pub async fn wait_pub_comp(
 ) -> ResultMqttBrokerError {
     let mut stop_recv = stop_sx.subscribe();
     let mut resend_times = 0usize;
+    ensure_push_target_connected(metadata_cache, &sub_pub_param.client_id)?;
     loop {
         select! {
             val = stop_recv.recv() => {
@@ -592,11 +616,12 @@ pub async fn wait_pub_comp(
                         }
                     }
                     Ok(None) => {
-                        return Err(MqttBrokerError::CommonError(
-                            "wait_pub_comp channel closed before receiving PubComp".to_string(),
+                        return Err(MqttBrokerError::ConnectionNullSkipPushMessage(
+                            sub_pub_param.client_id.clone(),
                         ));
                     }
                     Err(_) => {
+                        ensure_push_target_connected(metadata_cache, &sub_pub_param.client_id)?;
                         if resend_times >= QOS_ACK_RESEND_MAX_RETRIES {
                             return Err(MqttBrokerError::OperationTimeout(
                                 ACK_WAIT_TIMEOUT_SECS,

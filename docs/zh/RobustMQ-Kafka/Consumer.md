@@ -53,7 +53,7 @@ RobustMQ 的长轮询是**一次"等待后重读"**:若首次读取的数据量�
 | headers | 原样返回 |
 | offset | 存储层分配的连续 offset |
 
-> **压缩**:无论生产侧用何种压缩,`Fetch` 目前**固定返回未压缩批次**(见[生产者 · 压缩](./Producer.md#压缩))。
+> **压缩**:消费侧 `Fetch` 按 topic 的 `compression.type` 重新编码返回批次(未配置或为 `producer` 时返回未压缩批次,见[生产者 · 压缩](./Producer.md#压缩))。
 
 ## 相关文档
 

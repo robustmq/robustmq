@@ -406,6 +406,27 @@ impl Default for MetaRuntime {
     }
 }
 
+/// A dedicated MQTT listener bound to a single tenant.
+///
+/// Clients that connect on one of the configured ports are identified as
+/// `tenant` without needing a tenant prefix in the client id / username or an
+/// MQTT v5 `tenant` user-property. Port `0` means the listener is disabled.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+pub struct MqttAdvertiser {
+    #[serde(default)]
+    pub tenant: String,
+    #[serde(default)]
+    pub tcp_port: u32,
+    #[serde(default)]
+    pub tls_port: u32,
+}
+
+impl MqttAdvertiser {
+    pub fn matches_port(&self, port: u32) -> bool {
+        port != 0 && (self.tcp_port == port || self.tls_port == port)
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct MqttServer {
     #[serde(default = "default_mqtt_tcp_port")]
@@ -418,6 +439,8 @@ pub struct MqttServer {
     pub websockets_port: u32,
     #[serde(default = "default_mqtt_quic_port")]
     pub quic_port: u32,
+    #[serde(default)]
+    pub advertiser: Vec<MqttAdvertiser>,
 }
 
 impl Default for MqttServer {
@@ -744,6 +767,24 @@ fn default_kafka_max_message_bytes() -> u32 {
     1_048_588
 }
 
+/// A dedicated Kafka listener bound to a single tenant.
+///
+/// Clients that connect on `tcp_port` are served under `tenant` instead of the
+/// default tenant. Port `0` disables the listener.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+pub struct KafkaAdvertiser {
+    #[serde(default)]
+    pub tenant: String,
+    #[serde(default)]
+    pub tcp_port: u32,
+}
+
+impl KafkaAdvertiser {
+    pub fn matches_port(&self, port: u32) -> bool {
+        port != 0 && self.tcp_port == port
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct KafkaRuntime {
     #[serde(default = "default_kafka_tcp_port")]
@@ -758,6 +799,8 @@ pub struct KafkaRuntime {
     pub sasl: KafkaSasl,
     #[serde(default = "default_auto_create_topics_enable")]
     pub auto_create_topics_enable: bool,
+    #[serde(default)]
+    pub advertiser: Vec<KafkaAdvertiser>,
 }
 
 impl Default for KafkaRuntime {
@@ -769,6 +812,7 @@ impl Default for KafkaRuntime {
             max_describe_topic_partitions: default_kafka_max_describe_topic_partitions(),
             sasl: KafkaSasl::default(),
             auto_create_topics_enable: default_auto_create_topics_enable(),
+            advertiser: Vec::new(),
         }
     }
 }
@@ -900,6 +944,17 @@ pub struct NatsRuntime {
     pub push_queue_thread_num: usize,
     #[serde(default = "default_nats_mq9_mailbox_ttl")]
     pub mq9_mailbox_default_ttl: u64,
+    /// Max publish messages per second per connection for NATS core / mq9.
+    /// 0 disables rate limiting.
+    #[serde(default)]
+    pub publish_rate_limit: u32,
+    /// Persist mq9 / NATS security audit records (broker-local).
+    #[serde(default = "default_true_value")]
+    pub mq9_audit_enable: bool,
+}
+
+fn default_true_value() -> bool {
+    true
 }
 
 impl Default for NatsRuntime {
@@ -918,6 +973,8 @@ impl Default for NatsRuntime {
             push_thread_num: default_nats_push_thread_num(),
             push_queue_thread_num: default_nats_push_queue_thread_num(),
             mq9_mailbox_default_ttl: default_nats_mq9_mailbox_ttl(),
+            publish_rate_limit: 0,
+            mq9_audit_enable: true,
         }
     }
 }
@@ -969,6 +1026,63 @@ mod tests {
     use common_base::enum_type::delay_type::DelayType;
 
     use super::*;
+
+    #[test]
+    fn mqtt_advertiser_listeners_parse_and_match_ports() {
+        let config: BrokerConfig = toml::from_str(
+            r#"
+            cluster_name = "test"
+            broker_id = 1
+
+            [[mqtt_runtime.server.advertiser]]
+            tenant = "tenant_a"
+            tcp_port = 1884
+            tls_port = 1886
+
+            [[mqtt_runtime.server.advertiser]]
+            tenant = "tenant_b"
+            tcp_port = 1887
+            "#,
+        )
+        .unwrap();
+
+        let advertisers = &config.mqtt_runtime.server.advertiser;
+        assert_eq!(advertisers.len(), 2);
+        assert_eq!(advertisers[0].tenant, "tenant_a");
+        assert!(advertisers[0].matches_port(1884));
+        assert!(advertisers[0].matches_port(1886));
+        assert!(!advertisers[0].matches_port(1883));
+        assert!(!advertisers[0].matches_port(0));
+        assert_eq!(advertisers[1].tls_port, 0);
+        assert!(advertisers[1].matches_port(1887));
+    }
+
+    #[test]
+    fn kafka_advertiser_listeners_parse_and_match_ports() {
+        let config: BrokerConfig = toml::from_str(
+            r#"
+            cluster_name = "test"
+            broker_id = 1
+
+            [[kafka_runtime.advertiser]]
+            tenant = "tenant_a"
+            tcp_port = 9094
+
+            [[kafka_runtime.advertiser]]
+            tenant = "tenant_b"
+            "#,
+        )
+        .unwrap();
+
+        let advertisers = &config.kafka_runtime.advertiser;
+        assert_eq!(advertisers.len(), 2);
+        assert_eq!(advertisers[0].tenant, "tenant_a");
+        assert!(advertisers[0].matches_port(9094));
+        assert!(!advertisers[0].matches_port(9092));
+        assert!(!advertisers[0].matches_port(0));
+        assert_eq!(advertisers[1].tcp_port, 0);
+        assert!(!advertisers[1].matches_port(0));
+    }
 
     #[test]
     fn cluster_limit_default_has_max_connection_per_ip() {

@@ -15,6 +15,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::handler::tenant::current_advertiser_tenant;
 use common_config::broker::broker_config;
 use grpc_clients::meta::kafka::call::get_coordinator_leader;
 use kafka_protocol::error::ResponseError;
@@ -66,10 +67,34 @@ pub async fn resolve_group_coordinator(
         .get(&node_id)
         .map(|n| n.clone())
         .ok_or_else(|| ResponseError::CoordinatorNotAvailable.code())?;
-    let (host, port) = split_host_port(&node.extend.kafka.tcp_addr)
-        .ok_or_else(|| ResponseError::CoordinatorNotAvailable.code())?;
+    let (host, port) =
+        kafka_node_endpoint(&node).ok_or_else(|| ResponseError::CoordinatorNotAvailable.code())?;
 
     Ok((node.node_id as i32, host, port))
+}
+
+/// Resolve the host:port to advertise for a Kafka broker node.
+///
+/// When the current request arrived on an Advertiser listener, prefer that
+/// node's listener registered for the same tenant so tenant-bound clients stay
+/// on the tenant-bound port; otherwise fall back to the node's default
+/// `kafka.tcp_addr`.
+pub(crate) fn kafka_node_endpoint(
+    node: &metadata_struct::meta::node::BrokerNode,
+) -> Option<(String, i32)> {
+    if let Some(tenant) = current_advertiser_tenant() {
+        if let Some(addr) = node
+            .extend
+            .kafka
+            .advertiser
+            .iter()
+            .find(|item| item.tenant == tenant)
+            .and_then(|item| split_host_port(&item.tcp_addr))
+        {
+            return Some(addr);
+        }
+    }
+    split_host_port(&node.extend.kafka.tcp_addr)
 }
 
 pub(crate) fn split_host_port(addr: &str) -> Option<(String, i32)> {

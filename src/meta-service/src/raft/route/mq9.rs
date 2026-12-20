@@ -14,18 +14,19 @@
 
 use crate::core::error::MetaServiceError;
 use crate::storage::mq9::agent::Mq9AgentStorage;
+use crate::storage::mq9::forward_rule::Mq9ForwardRuleStorage;
 use crate::storage::mq9::mail::Mq9MailStorage;
 use bytes::Bytes;
 use metadata_struct::mq9::agent::MQ9Agent;
+use metadata_struct::mq9::forward_rule::Mq9ForwardRule;
 use metadata_struct::mq9::mail::MQ9Mail;
 use prost::Message as _;
 use protocol::meta::meta_service_mq9::{
-    CreateAgentRequest, CreateMailRequest, DeleteAgentRequest, DeleteMailRequest,
+    CreateAgentRequest, CreateForwardRuleRequest, CreateMailRequest, DeleteAgentRequest,
+    DeleteForwardRuleRequest, DeleteMailRequest,
 };
 use rocksdb_engine::rocksdb::RocksDBEngine;
 use std::sync::Arc;
-#[cfg(feature = "vector-search")]
-use tracing::warn;
 
 #[derive(Clone)]
 pub struct DataRouteMq9 {
@@ -60,32 +61,6 @@ impl DataRouteMq9 {
         let storage = Mq9AgentStorage::new(self.rocksdb_engine_handler.clone());
         storage.save(&agent)?;
 
-        #[cfg(feature = "vector-search")]
-        {
-            let tenant = agent.tenant.clone();
-            let agent_info = agent.agent_info.clone();
-            tokio::spawn(async move {
-                if let Ok(card) = serde_json::from_str(&agent_info) {
-                    let text = search_engine::agent::embed_text(&card);
-                    match llm_engine::embedding::fastembed::embed(&text).await {
-                        Ok(vector) => {
-                            if let Err(e) = search_engine::agent::register_agent(
-                                &tenant,
-                                &card,
-                                &agent_info,
-                                vector,
-                            )
-                            .await
-                            {
-                                warn!("agent vector index register failed: {e}");
-                            }
-                        }
-                        Err(e) => warn!("agent embed failed: {e}"),
-                    }
-                }
-            });
-        }
-
         Ok(())
     }
 
@@ -94,17 +69,21 @@ impl DataRouteMq9 {
         let storage = Mq9AgentStorage::new(self.rocksdb_engine_handler.clone());
         storage.delete(&req.tenant, &req.name)?;
 
-        #[cfg(feature = "vector-search")]
-        {
-            let tenant = req.tenant.clone();
-            let name = req.name.clone();
-            tokio::spawn(async move {
-                if let Err(e) = search_engine::agent::unregister_agent(&tenant, &name).await {
-                    warn!("agent vector index unregister failed: {e}");
-                }
-            });
-        }
+        Ok(())
+    }
 
+    pub fn create_forward_rule(&self, value: Bytes) -> Result<(), MetaServiceError> {
+        let req = CreateForwardRuleRequest::decode(value.as_ref())?;
+        let rule = Mq9ForwardRule::decode(&req.content)?;
+        let storage = Mq9ForwardRuleStorage::new(self.rocksdb_engine_handler.clone());
+        storage.save(&rule)?;
+        Ok(())
+    }
+
+    pub fn delete_forward_rule(&self, value: Bytes) -> Result<(), MetaServiceError> {
+        let req = DeleteForwardRuleRequest::decode(value.as_ref())?;
+        let storage = Mq9ForwardRuleStorage::new(self.rocksdb_engine_handler.clone());
+        storage.delete(&req.tenant, &req.rule_name)?;
         Ok(())
     }
 }

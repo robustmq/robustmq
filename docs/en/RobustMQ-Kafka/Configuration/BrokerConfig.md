@@ -16,6 +16,21 @@ Kafka-related static config lives under `[kafka_runtime]` (SASL in its sub-secti
 | `max_message_bytes` | `1048588` (~1 MiB) | Upper bound on a single produced record batch. Larger batches are rejected with `MESSAGE_TOO_LARGE`, matching Kafka's `message.max.bytes` / topic `max.message.bytes`. |
 | `max_describe_topic_partitions` | `2000` | Upper bound on how many partitions a single `DescribeTopicPartitions` response returns, regardless of the client's `response_partition_limit`. |
 
+### Advertiser: identify tenant by port
+
+Kafka protocol requests do not carry a tenant identifier, so RobustMQ resolves the tenant from the listener port: every request on a connection to a bound port belongs to that port's tenant; unbound ports use the default tenant.
+
+```toml
+[[kafka_runtime.advertiser]]
+tenant = "tenant_a"
+tcp_port = 9094
+```
+
+| Key | Default | Description |
+|---|---|---|
+| `tenant` | required | Tenant bound to this listener port |
+| `tcp_port` | `0` | Dedicated Kafka listener port for the tenant; `0` disables it |
+
 ## `[kafka_runtime.sasl]`
 
 | Key | Default | Description |

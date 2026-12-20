@@ -24,6 +24,9 @@ pub struct NatsConnection {
     // The IP address of the client
     pub source_ip_addr: String,
 
+    // Tenant resolved from the CONNECT user prefix (`<tenant>@<user>`)
+    pub tenant: String,
+
     // Whether to send +OK for every command (from CONNECT verbose field)
     pub verbose: bool,
 
@@ -65,6 +68,7 @@ impl NatsConnection {
         NatsConnection {
             connect_id,
             source_ip_addr,
+            tenant: metadata_struct::tenant::DEFAULT_TENANT.to_string(),
             verbose: false,
             pedantic: false,
             echo: true,

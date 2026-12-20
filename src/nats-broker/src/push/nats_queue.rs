@@ -242,7 +242,19 @@ async fn round_robin_send(
             )
             .await
             {
-                Ok(()) => return Ok(true),
+                Ok(()) => {
+                    if subscribe_manager.record_delivered(subscriber.connect_id, &subscriber.sid) {
+                        let _ = crate::core::queue_name::delete_member_by_group(
+                            client_pool,
+                            conf.broker_id,
+                            subscriber.connect_id,
+                            &subscriber.sid,
+                        )
+                        .await;
+                        subscribe_manager.remove_subscribe(subscriber.connect_id, &subscriber.sid);
+                    }
+                    return Ok(true);
+                }
                 Err(NatsBrokerError::ConnectionNotFound(_)) => {
                     warn!(
                         "NATS queue subscriber gone: connect_id={} sid={}",

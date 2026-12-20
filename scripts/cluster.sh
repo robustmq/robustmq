@@ -85,6 +85,21 @@ show_startup_logs() {
     done
 }
 
+verify_nodes_alive() {
+    local missing=0
+    for i in 1 2 3; do
+        if ! pgrep -f "config/cluster/server-${i}.toml" >/dev/null 2>&1; then
+            echo "❌ server-${i} is not running"
+            missing=1
+        fi
+    done
+    if [[ $missing -ne 0 ]]; then
+        show_startup_logs
+        return 1
+    fi
+    return 0
+}
+
 start() {
     mkdir -p "$LOG_DIR"
 
@@ -113,7 +128,8 @@ start() {
 
         echo "Starting server-${i}..."
         (cd "$ROOT_DIR" && "$ROOT_DIR/target/debug/broker-server" --conf "$conf") > "$log" 2>&1 &
-        echo "server-${i} started (log: $log)"
+        local pid=$!
+        echo "server-${i} started (log: $log, pid: $pid)"
 
         case "$i" in
             1) expected_ids="1" ;;
@@ -124,6 +140,11 @@ start() {
             show_startup_logs
             exit 1
         fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "❌ server-${i} exited during startup"
+            show_startup_logs
+            exit 1
+        fi
     done
 
     echo ""
@@ -131,6 +152,12 @@ start() {
 
     for i in $(seq 1 30); do
         if (cd "$ROOT_DIR" && "$ROOT_DIR/target/debug/cli-command" cluster status) 2>/dev/null; then
+            # Let protocol listeners finish binding, then make sure none of the
+            # broker processes exited while registering.
+            sleep 1
+            if ! verify_nodes_alive; then
+                exit 1
+            fi
             echo ""
             echo "Cluster is up!"
             exit 0

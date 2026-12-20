@@ -20,7 +20,7 @@ use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::get;
-use axum::Router;
+use axum::{Extension, Router};
 use axum_extra::headers::UserAgent;
 use axum_extra::TypedHeader;
 use axum_server::tls_rustls::RustlsConfig;
@@ -66,7 +66,7 @@ impl WebSocketServer {
 
     pub async fn start_ws(&self) -> ResultCommonError {
         let ip: SocketAddr = format!("0.0.0.0:{}", self.state.ws_port).parse()?;
-        let app = routes_v1(self.state.clone());
+        let app = routes_v1(self.state.clone(), self.state.ws_port);
 
         info!(
             "{:?} WebSocket Server start success. addr:{}",
@@ -80,7 +80,7 @@ impl WebSocketServer {
 
     pub async fn start_wss(&self) -> ResultCommonError {
         let ip: SocketAddr = format!("0.0.0.0:{}", self.state.wss_port).parse()?;
-        let app = routes_v1(self.state.clone());
+        let app = routes_v1(self.state.clone(), self.state.wss_port);
 
         let config = broker_config();
         let tls_config = RustlsConfig::from_pem_file(
@@ -100,15 +100,16 @@ impl WebSocketServer {
     }
 }
 
-fn routes_v1(state: WebSocketServerState) -> Router {
+fn routes_v1(state: WebSocketServerState, listen_port: u32) -> Router {
     let mqtt_ws = Router::new().route(ROUTE_ROOT, get(ws_handler));
     let app = Router::new().merge(mqtt_ws);
-    app.with_state(state)
+    app.layer(Extension(listen_port)).with_state(state)
 }
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<WebSocketServerState>,
+    Extension(listen_port): Extension<u32>,
     user_agent: Option<TypedHeader<UserAgent>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
@@ -124,6 +125,7 @@ async fn ws_handler(
             handle_socket(
                 socket,
                 addr,
+                listen_port,
                 state.connection_manager.clone(),
                 state.request_channel.clone(),
                 state.global_limit_manager.clone(),
@@ -133,9 +135,11 @@ async fn ws_handler(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_socket(
     socket: WebSocket,
     addr: SocketAddr,
+    listen_port: u32,
     connection_manager: Arc<ConnectionManager>,
     request_channel: Arc<RequestChannel>,
     global_limit_manager: Arc<GlobalRateLimiterManager>,
@@ -143,7 +147,8 @@ async fn handle_socket(
     stop_sx: broadcast::Sender<bool>,
 ) {
     let (sender, mut receiver) = socket.split();
-    let connection = NetworkConnection::new(NetworkConnectionType::WebSocket, addr, None);
+    let connection = NetworkConnection::new(NetworkConnectionType::WebSocket, addr, None)
+        .with_listen_port(listen_port);
     let connection_id = connection.connection_id;
     connection_manager.add_websocket_write(connection_id, sender);
     connection_manager.add_connection(connection);

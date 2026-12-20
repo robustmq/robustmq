@@ -20,7 +20,7 @@ This document lists RobustMQ Kafka's compatibility per API: the supported versio
 | Key | API | Versions | Status | Differences / Notes |
 |---|---|---|---|---|
 | 0 | Produce | v0–7 | ✅ | Idempotent writes supported; transactional writes rejected; `LogAppendTime` not applied |
-| 1 | Fetch | v4–13 | ✅ | Consumer side always returns uncompressed records; no incremental fetch session; `partition_leader_epoch=0`; no `read_committed` |
+| 1 | Fetch | v4–13 | ✅ | Consumer side encodes per topic `compression.type` (uncompressed by default); no incremental fetch session; `partition_leader_epoch=0`; no `read_committed` |
 | 2 | ListOffsets | v0–6 | ✅ | earliest / latest / by timestamp |
 | 3 | Metadata | v0–12 | ✅ | Auto-creates topics by default (`auto.create.topics.enable`) |
 
@@ -87,7 +87,7 @@ This document lists RobustMQ Kafka's compatibility per API: the supported versio
 |---|---|---|---|---|
 | 60 | DescribeCluster | — | ✅ | Cluster info |
 | 75 | DescribeTopicPartitions | v0 | ✅ | Topic partition details |
-| 61 | DescribeProducers | — | ❌ | Not advertised |
+| 61 | DescribeProducers | v0 | ✅ | Returns an empty active-producers list |
 | 34 | AlterReplicaLogDirs | — | ⚪ | Intentionally unsupported (returns error, does not crash) |
 | 35 | DescribeLogDirs | — | ⚪ | Intentionally unsupported |
 | 43 | ElectLeaders | — | ⚪ | Intentionally unsupported (leaders managed by storage) |

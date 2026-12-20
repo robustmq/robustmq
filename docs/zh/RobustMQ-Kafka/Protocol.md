@@ -20,7 +20,7 @@
 | Key | API | 支持版本 | 状态 | 差异 / 说明 |
 |---|---|---|---|---|
 | 0 | Produce | v0–7 | ✅ | 支持幂等写;事务写被拒绝;`LogAppendTime` 未应用 |
-| 1 | Fetch | v4–13 | ✅ | 消费侧固定返回未压缩记录;无增量 fetch session;`partition_leader_epoch=0`;无 `read_committed` |
+| 1 | Fetch | v4–13 | ✅ | 消费侧按 topic `compression.type` 编码批次(默认未压缩);无增量 fetch session;`partition_leader_epoch=0`;无 `read_committed` |
 | 2 | ListOffsets | v0–6 | ✅ | earliest / latest / 按时间戳 |
 | 3 | Metadata | v0–12 | ✅ | 默认自动创建 topic(`auto.create.topics.enable`) |
 
@@ -87,7 +87,7 @@
 |---|---|---|---|---|
 | 60 | DescribeCluster | — | ✅ | 集群信息 |
 | 75 | DescribeTopicPartitions | v0 | ✅ | topic partition 详情 |
-| 61 | DescribeProducers | — | ❌ | 不通告 |
+| 61 | DescribeProducers | v0 | ✅ | 返回空的 active producers 列表 |
 | 34 | AlterReplicaLogDirs | — | ⚪ | 刻意不支持(返回错误,不崩溃) |
 | 35 | DescribeLogDirs | — | ⚪ | 刻意不支持 |
 | 43 | ElectLeaders | — | ⚪ | 刻意不支持(leader 由存储层管理) |

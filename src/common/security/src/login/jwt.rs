@@ -85,7 +85,8 @@ impl JwtAuth {
                     secret.as_bytes().to_vec()
                 };
 
-                Ok(DecodingKey::from_secret(&secret_bytes))
+                DecodingKey::from_secret(&secret_bytes)
+                    .map_err(|e| CommonError::JwtSecretDecodeError(e.to_string()))
             }
             "public-key" => {
                 let public_key = self
@@ -211,7 +212,7 @@ mod tests {
 
         // generate JWT token
         let header = Header::default();
-        let encoding_key = EncodingKey::from_secret(secret.as_bytes());
+        let encoding_key = EncodingKey::from_secret(secret.as_bytes()).unwrap();
         let token = encode(&header, &claims, &encoding_key).unwrap();
 
         // create JWT authenticator
@@ -257,7 +258,7 @@ mod tests {
 
         // generate JWT token
         let header = Header::default();
-        let encoding_key = EncodingKey::from_secret(secret.as_bytes());
+        let encoding_key = EncodingKey::from_secret(secret.as_bytes()).unwrap();
         let token = encode(&header, &claims, &encoding_key).unwrap();
 
         // create JWT authenticator, token in username field

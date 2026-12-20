@@ -38,7 +38,12 @@ use crate::{
         topic::{topic_create, topic_delete, topic_detail, topic_list},
         user::{user_create, user_delete, user_list},
     },
-    mq9::{agent::agent_list, mail::mail_list},
+    mq9::{
+        agent::agent_list,
+        audit::audit_log_list,
+        forward_rule::{forward_rule_create, forward_rule_delete, forward_rule_list},
+        mail::mail_list,
+    },
     mqtt::{
         client::client_list,
         monitor::monitor_data,
@@ -268,6 +273,10 @@ impl AdminServer {
         Router::new()
             .route(MQ9_MAIL_LIST_PATH, get(mail_list))
             .route(MQ9_AGENT_LIST_PATH, get(agent_list))
+            .route(MQ9_FORWARD_RULE_LIST_PATH, get(forward_rule_list))
+            .route(MQ9_FORWARD_RULE_CREATE_PATH, post(forward_rule_create))
+            .route(MQ9_FORWARD_RULE_DELETE_PATH, post(forward_rule_delete))
+            .route(MQ9_AUDIT_LOG_LIST_PATH, get(audit_log_list))
     }
 
     fn kafka_route(&self) -> Router<Arc<HttpState>> {

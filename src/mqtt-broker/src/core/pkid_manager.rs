@@ -195,12 +195,22 @@ impl PkidManager {
         self.publish_to_client_qos_ack_data.remove(&key);
     }
 
+    /// Remove all pending publish-to-client ack waiters for a client.
+    ///
+    /// Used when the client's connection closes (including when its session is
+    /// kept for a later reconnect): dropping the stored senders closes each
+    /// waiter's channel so `wait_pub_ack` / `wait_pub_rec` / `wait_pub_comp`
+    /// stop immediately instead of blocking the push thread until the ack
+    /// timeout (and retries) elapse.
+    pub fn clear_publish_to_client_ack_waiters(&self, client_id: &str) {
+        self.publish_to_client_qos_ack_data
+            .retain(|k, _| !matches!(k.rsplit_once('_'), Some((cid, _)) if cid == client_id));
+    }
+
     pub fn remove_by_client_id(&self, client_id: &str) {
         self.qos_pkid_data.remove(client_id);
         self.publish_to_client_pkid_cache.remove(client_id);
-        let prefix = format!("{client_id}_");
-        self.publish_to_client_qos_ack_data
-            .retain(|k, _| !k.starts_with(&prefix));
+        self.clear_publish_to_client_ack_waiters(client_id);
     }
 
     fn key(&self, client_id: &str, pkid: u16) -> String {
@@ -379,6 +389,37 @@ mod tests {
             .is_none());
         assert!(manager
             .get_publish_to_client_qos_ack_data("client-1", 2)
+            .is_some());
+    }
+
+    #[test]
+    fn clear_ack_waiters_only_removes_matching_client() {
+        let manager = PkidManager::new();
+        manager.add_publish_to_client_qos_ack_data("client-1", 1, ack_data(10));
+        manager.add_publish_to_client_qos_ack_data("client-1", 2, ack_data(10));
+        manager.add_publish_to_client_qos_ack_data("client-10", 1, ack_data(10));
+        manager.add_publish_to_client_qos_ack_data("a_1", 3, ack_data(10));
+
+        manager.clear_publish_to_client_ack_waiters("client-1");
+        assert!(manager
+            .get_publish_to_client_qos_ack_data("client-1", 1)
+            .is_none());
+        assert!(manager
+            .get_publish_to_client_qos_ack_data("client-1", 2)
+            .is_none());
+        assert!(manager
+            .get_publish_to_client_qos_ack_data("client-10", 1)
+            .is_some());
+        assert!(manager
+            .get_publish_to_client_qos_ack_data("a_1", 3)
+            .is_some());
+
+        manager.clear_publish_to_client_ack_waiters("a_1");
+        assert!(manager
+            .get_publish_to_client_qos_ack_data("a_1", 3)
+            .is_none());
+        assert!(manager
+            .get_publish_to_client_qos_ack_data("client-10", 1)
             .is_some());
     }
 

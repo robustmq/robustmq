@@ -47,6 +47,11 @@ pub struct TcpAcceptorContext {
 }
 
 pub async fn acceptor_process(ctx: TcpAcceptorContext) {
+    let listen_port = ctx
+        .listener
+        .local_addr()
+        .map(|a| a.port() as u32)
+        .unwrap_or(0);
     for index in 1..=ctx.accept_thread_num {
         let listener = ctx.listener.clone();
         let connection_manager = ctx.connection_manager.clone();
@@ -115,7 +120,8 @@ pub async fn acceptor_process(ctx: TcpAcceptorContext) {
                                     NetworkConnectionType::Tcp,
                                     addr,
                                     Some(connection_stop_sx.clone())
-                                );
+                                )
+                                .with_listen_port(listen_port);
 
                                 connection_manager.add_connection(connection.clone());
                                 connection_manager.add_tcp_write(connection.connection_id, write_frame_stream);

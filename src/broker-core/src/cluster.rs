@@ -22,7 +22,9 @@ use grpc_clients::meta::common::call::{
     node_list, register_node, set_resource_config, unregister_node,
 };
 use grpc_clients::pool::ClientPool;
-use metadata_struct::meta::extend::{KafkaNodeExtend, MqttNodeExtend, NatsNodeExtend, NodeExtend};
+use metadata_struct::meta::extend::{
+    KafkaAdvertiserNodeExtend, KafkaNodeExtend, MqttNodeExtend, NatsNodeExtend, NodeExtend,
+};
 use metadata_struct::meta::node::BrokerNode;
 use protocol::meta::meta_service_common::{
     ClusterStatusRequest, DeleteResourceConfigRequest, GetResourceConfigRequest, HeartbeatRequest,
@@ -113,6 +115,16 @@ impl ClusterStorage {
             },
             kafka: KafkaNodeExtend {
                 tcp_addr: format!("{}:{}", local_ip, config.kafka_runtime.tcp_port),
+                advertiser: config
+                    .kafka_runtime
+                    .advertiser
+                    .iter()
+                    .filter(|item| !item.tenant.is_empty() && item.tcp_port != 0)
+                    .map(|item| KafkaAdvertiserNodeExtend {
+                        tenant: item.tenant.clone(),
+                        tcp_addr: format!("{}:{}", local_ip, item.tcp_port),
+                    })
+                    .collect(),
             },
         };
 

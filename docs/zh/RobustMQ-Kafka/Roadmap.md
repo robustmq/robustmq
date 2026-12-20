@@ -13,6 +13,9 @@ RobustMQ Kafka 已经能让标准 Kafka 客户端端到端跑通,协议覆盖面
 | 消费组 | 经典协议 + 新一代 KIP-848(服务端分配)并存 |
 | Topic 管理 | 创建 / 删除 / 扩分区 |
 | 配置读写 | `DescribeConfigs` / `AlterConfigs` / `IncrementalAlterConfigs`(存取 + 回显) |
+| Fetch 压缩 | `Fetch` 响应按 topic `compression.type` 编码(gzip/snappy/lz4/zstd/uncompressed) |
+| DescribeProducers | 返回空的 active producers 列表 |
+| Advertiser | 按监听端口识别 tenant,并在 Metadata/FindCoordinator 中广告对应端口 |
 | 认证 | SASL / SCRAM(SHA-256 / SHA-512) |
 | ACL / 配额 | 元数据的存取(尚未强制) |
 | 委托令牌 | Delegation Token 创建 / 续期 / 过期 / 查询 |
@@ -23,7 +26,6 @@ RobustMQ Kafka 已经能让标准 Kafka 客户端端到端跑通,协议覆盖面
 
 | 能力 | 说明 |
 |---|---|
-| Fetch 压缩 | `Fetch` 响应的压缩编码 |
 | 增量 fetch session | incremental fetch session,减少全量元数据传输 |
 | `leader_epoch` 语义 | 更完整的 leader epoch fencing / 校验 |
 | 配置强制生效 | 让已存储的 topic 配置(如 `retention.ms`、`cleanup.policy`)真正驱动引擎行为 |

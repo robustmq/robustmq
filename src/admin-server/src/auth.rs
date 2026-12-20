@@ -32,11 +32,29 @@ use crate::state::HttpState;
 
 pub const LOGIN_PATH: &str = "/api/v1/login";
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
     pub sub: String,
     pub exp: u64,
     pub iat: u64,
+}
+
+/// Authenticated caller of the admin API, inserted into request extensions by
+/// [`auth_middleware`].
+#[derive(Debug, Clone)]
+pub struct AdminPrincipal {
+    pub username: String,
+    /// Only the configured admin account holds the admin role.
+    pub is_admin: bool,
+}
+
+impl AdminPrincipal {
+    pub fn new(username: String, config: &BrokerConfig) -> Self {
+        Self {
+            is_admin: username == config.admin.username,
+            username,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,11 +135,8 @@ pub fn generate_token(config: &BrokerConfig) -> Result<(String, u64), jsonwebtok
         iat: now,
         exp: now + ttl_secs,
     };
-    let token = encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(config.admin.jwt_secret.as_bytes()),
-    )?;
+    let encoding_key = EncodingKey::from_secret(config.admin.jwt_secret.as_bytes())?;
+    let token = encode(&Header::default(), &claims, &encoding_key)?;
     Ok((token, ttl_secs))
 }
 
@@ -129,11 +144,8 @@ pub fn verify_token(
     token: &str,
     config: &BrokerConfig,
 ) -> Result<Claims, jsonwebtoken::errors::Error> {
-    let token_data = decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(config.admin.jwt_secret.as_bytes()),
-        &Validation::default(),
-    )?;
+    let decoding_key = DecodingKey::from_secret(config.admin.jwt_secret.as_bytes())?;
+    let token_data = decode::<Claims>(token, &decoding_key, &Validation::default())?;
     Ok(token_data.claims)
 }
 
@@ -142,16 +154,25 @@ fn is_loopback(addr: &SocketAddr) -> bool {
     addr.ip().is_loopback()
 }
 
-/// Auth middleware: loopback requests bypass auth; others must carry a valid Bearer token.
+/// Auth middleware: loopback requests bypass token auth; others must carry a
+/// valid Bearer token. On success the authenticated [`AdminPrincipal`] is
+/// attached to the request extensions so handlers can perform explicit role
+/// checks.
 pub async fn auth_middleware(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     State(state): State<Arc<HttpState>>,
     headers: HeaderMap,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
-    // Skip auth for loopback (local CLI / curl usage)
+    let config = common_config::broker::broker_config();
+
+    // Skip token auth for loopback (local CLI / curl usage), but still record
+    // a principal so handlers have a consistent identity to authorize against.
     if is_loopback(&addr) {
+        request
+            .extensions_mut()
+            .insert(AdminPrincipal::new(config.admin.username.clone(), config));
         return next.run(request).await;
     }
 
@@ -173,9 +194,23 @@ pub async fn auth_middleware(
         }
     };
 
-    let config = common_config::broker::broker_config();
     match verify_token(token, config) {
-        Ok(_) => next.run(request).await,
+        Ok(claims) => {
+            let principal = AdminPrincipal::new(claims.sub, config);
+            if !principal.is_admin {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "code": 403,
+                        "data": null,
+                        "message": "Forbidden: admin role required"
+                    })),
+                )
+                    .into_response();
+            }
+            request.extensions_mut().insert(principal);
+            next.run(request).await
+        }
         Err(_) => (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({
@@ -193,4 +228,19 @@ fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admin_principal_only_accepts_configured_admin() {
+        let config = BrokerConfig::default();
+        let admin = AdminPrincipal::new(config.admin.username.clone(), &config);
+        assert!(admin.is_admin);
+
+        let other = AdminPrincipal::new("not-the-admin".to_string(), &config);
+        assert!(!other.is_admin);
+    }
 }

@@ -90,5 +90,10 @@ wss_port = 6443
 [kafka_runtime]
 tcp_port = 9292
 
+# Dedicated Kafka listener bound to a tenant, used by the advertiser integration test.
+[[kafka_runtime.advertiser]]
+tenant = "kafka_advertiser_tenant"
+tcp_port = 9096
+
 [amqp_runtime]
 tcp_port = 5872

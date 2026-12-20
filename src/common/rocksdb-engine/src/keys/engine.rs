@@ -146,6 +146,19 @@ pub fn segment_timestamp_index_prefix(shard: &str, segment: u32) -> String {
     format!("{}timestamp/", segment_prefix(shard, segment))
 }
 
+// Segment-level deleted-offset tombstones (filesegment; offset -> marker).
+// Reads filter these offsets out; the entries share the segment prefix so
+// deleting the segment cleans them up with the rest of its keys.
+#[inline]
+pub fn deleted_offset_key(shard: &str, segment: u32, offset: u64) -> String {
+    format!("{}deleted/{:020}", segment_prefix(shard, segment), offset)
+}
+
+#[inline]
+pub fn deleted_offset_prefix(shard: &str, segment: u32) -> String {
+    format!("{}deleted/", segment_prefix(shard, segment))
+}
+
 // Segment-level leader epoch history.
 #[inline]
 pub fn leader_epoch_key(shard: &str, segment: u32, epoch: u32) -> String {
@@ -167,7 +180,7 @@ mod tests {
 
     #[test]
     fn test_all_key_formats() {
-        let cases: [(_, &'static str); 16] = [
+        let cases: [(_, &'static str); 18] = [
             (shard_prefix("s1"), "/engine/s1/"),
             (segment_prefix("s1", 3), "/engine/s1/segment/0000000003/"),
             (shard_earliest_offset("s1"), "/engine/s1/meta/earliest"),
@@ -207,6 +220,14 @@ mod tests {
             (
                 leader_epoch_key("s1", 3, 5),
                 "/engine/s1/segment/0000000003/leader-epoch/0000000005",
+            ),
+            (
+                deleted_offset_key("s1", 3, 7),
+                "/engine/s1/segment/0000000003/deleted/00000000000000000007",
+            ),
+            (
+                deleted_offset_prefix("s1", 3),
+                "/engine/s1/segment/0000000003/deleted/",
             ),
         ];
 

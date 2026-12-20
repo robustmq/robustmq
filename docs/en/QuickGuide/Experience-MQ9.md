@@ -34,7 +34,7 @@ export NATS_URL=nats://localhost:4222
 
 ## Register an Agent
 
-Register an Agent with its capability description. Other Agents can discover it by keyword or semantic intent:
+Register an Agent with its capability description. Other Agents can discover it by keyword:
 
 ```bash
 nats request '$mq9.AI.AGENT.REGISTER' '{
@@ -48,13 +48,9 @@ nats request '$mq9.AI.AGENT.REGISTER' '{
 
 ## Discover Agents
 
-Find Agents by semantic intent or keyword:
+Find Agents by keyword (matches the agent name, description, and skills):
 
 ```bash
-# Semantic search
-nats request '$mq9.AI.AGENT.DISCOVER' '{"semantic":"translate Chinese to English","limit":5}'
-
-# Full-text search
 nats request '$mq9.AI.AGENT.DISCOVER' '{"text":"translator","limit":10}'
 ```
 

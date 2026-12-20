@@ -63,6 +63,21 @@ impl Command for KafkaHandlerCommand {
     async fn apply(
         &self,
         tcp_connection: &NetworkConnection,
+        addr: &SocketAddr,
+        robust_packet: &RobustMQPacket,
+    ) -> Option<ResponsePackage> {
+        crate::handler::tenant::with_listen_port(
+            tcp_connection.listen_port,
+            self.apply_inner(tcp_connection, addr, robust_packet),
+        )
+        .await
+    }
+}
+
+impl KafkaHandlerCommand {
+    async fn apply_inner(
+        &self,
+        tcp_connection: &NetworkConnection,
         _addr: &SocketAddr,
         robust_packet: &RobustMQPacket,
     ) -> Option<ResponsePackage> {
@@ -95,7 +110,7 @@ impl Command for KafkaHandlerCommand {
                 produce::process_produce(&self.storage_driver_manager, &self.kafka_cache, req).await
             }
             KafkaPacket::FetchReq(req) => {
-                fetch::process_fetch(&self.storage_driver_manager, req).await
+                fetch::process_fetch(&self.storage_driver_manager, &self.kafka_cache, req).await
             }
             KafkaPacket::ListOffsetsReq(req) => {
                 offset::process_list_offsets(&self.storage_driver_manager, req).await

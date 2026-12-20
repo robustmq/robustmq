@@ -2,6 +2,8 @@
 # Rust Build Artifacts
 # ====================
 /target/
+# Maven build output (tests/kafka-java, tests/rabbitmq-java)
+tests/*/target/
 **/*.rs.bk
 *.pdb
 
@@ -24,6 +26,7 @@ src/admin-server/data/
 src/storage-engine/data/
 src/delay-message/data/
 src/mqtt-broker/data/
+src/nats-broker/data/
 src/connector/data
 src/common/llm-engine/.fastembed_cache
 .fastembed_cache

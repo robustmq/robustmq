@@ -237,6 +237,12 @@ pub async fn disconnect_connection(context: DisconnectConnectionContext) -> Resu
     context
         .cache_manager
         .remove_connection(context.connection.connect_id);
+    // Wake any in-flight QoS1/QoS2 push waiters for this client instead of
+    // letting them block the bucket push thread until the ack timeout.
+    context
+        .cache_manager
+        .pkid_manager
+        .clear_publish_to_client_ack_waiters(&context.connection.client_id);
     Ok(())
 }
 

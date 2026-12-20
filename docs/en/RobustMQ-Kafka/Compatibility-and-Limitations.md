@@ -28,13 +28,14 @@ This document honestly lists what RobustMQ Kafka **supports / partially supports
 - **Configuration management**: `DescribeConfigs` / `AlterConfigs` / `IncrementalAlterConfigs`.
 - **Authentication**: SASL/SCRAM (SCRAM-SHA-256 / SCRAM-SHA-512); SCRAM user credentials manageable via `kafka-configs.sh`.
 - **Metadata**: `Metadata` / `DescribeCluster` / `DescribeTopicPartitions`.
+- **DescribeProducers**: advertised and returns an empty active-producer list per partition (transactional producer state is not tracked).
 
 ## Partially supported 🟡
 
-### Fetch returns no compression, no incremental session
+### No incremental fetch session, no read_committed
 
-- The consumer side always returns **uncompressed** records; `partition_leader_epoch` is always `0`; incremental fetch sessions are not supported; the `read_committed` isolation level is not supported.
-- **Root cause**: storage keeps protocol-neutral decoded records, not Kafka's as-is compressed batches, so zero-copy and compression pass-through are impossible and `Fetch` must reframe a `RecordBatch`; with no transactions there is no `read_committed`.
+- The consumer side's `Fetch` re-encodes response batches per the topic's `compression.type` (unset or `producer` returns uncompressed records); `partition_leader_epoch` is always `0`; incremental fetch sessions are not supported; the `read_committed` isolation level is not supported.
+- **Root cause**: storage keeps protocol-neutral decoded records, not Kafka's as-is compressed batches, so zero-copy and compression pass-through are impossible; with no transactions there is no `read_committed`.
 
 ### Configs stored but not enforced
 
@@ -80,7 +81,6 @@ The following **storage / replica operations** APIs return an explicit error (ra
 | `ElectLeaders` | Leader election is automatic via storage + Raft |
 | `AlterPartitionReassignments` / `ListPartitionReassignments` | Replica placement is auto-managed; no manual reassignment |
 | `UpdateFeatures` | No broker feature-flag updates |
-| `DescribeProducers` | Not advertised |
 
 - **Root cause**: replica placement, leader election, and log directories are decided automatically by the storage engine and the Raft metadata layer; exposing these manual operations conflicts with RobustMQ's self-managing model.
 

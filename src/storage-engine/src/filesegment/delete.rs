@@ -13,17 +13,153 @@
 // limitations under the License.
 
 use super::{
-    file::{data_fold_shard, open_segment_write},
+    file::{data_fold_shard, open_segment_write, SegmentFile},
+    index::read::{get_index_data_by_key, get_index_data_by_offset},
     SegmentIdentity,
 };
 use crate::core::{cache::StorageCacheManager, error::StorageEngineError, offset::ShardOffset};
 use crate::filesegment::index::build::delete_shard_index_for_segment;
 use common_config::broker::broker_config;
-use rocksdb_engine::keys::engine::{segment_prefix, shard_prefix};
+use metadata_struct::storage::record::StorageRecord;
+use rocksdb::WriteBatch;
+use rocksdb_engine::keys::engine::{
+    deleted_offset_key, key_index_key, segment_prefix, shard_prefix, tag_index_key,
+};
 use rocksdb_engine::rocksdb::RocksDBEngine;
 use rocksdb_engine::storage::family::DB_COLUMN_FAMILY_STORAGE_ENGINE;
+use std::collections::BTreeMap;
 use std::{fs::remove_dir_all, path::Path, sync::Arc};
 use tracing::{error, info};
+
+/// Returns true when `offset` in this segment was marked deleted.
+pub fn is_offset_deleted(
+    rocksdb_engine_handler: &Arc<RocksDBEngine>,
+    segment_iden: &SegmentIdentity,
+    offset: u64,
+) -> Result<bool, StorageEngineError> {
+    let cf = super::index::get_storage_cf(rocksdb_engine_handler)?;
+    let key = deleted_offset_key(&segment_iden.shard_name, segment_iden.segment, offset);
+    Ok(rocksdb_engine_handler.read::<u8>(cf, &key)?.is_some())
+}
+
+/// Mark records deleted without rewriting the segment file.
+///
+/// A tombstone key is written under the segment prefix for each offset and
+/// reads filter those offsets out (the same read-time filtering approach as
+/// message-level TTL). Index entries pointing at the deleted offset — key
+/// index and tag index — are removed in the same batch. The tombstones live
+/// under `segment_prefix`, so deleting the segment cleans them up together
+/// with the rest of its keys.
+pub async fn delete_offsets_in_segment(
+    cache_manager: &Arc<StorageCacheManager>,
+    rocksdb_engine_handler: &Arc<RocksDBEngine>,
+    segment_iden: &SegmentIdentity,
+    offsets: &[u64],
+) -> Result<(), StorageEngineError> {
+    if offsets.is_empty() {
+        return Ok(());
+    }
+
+    let mut tombstone_keys = Vec::with_capacity(offsets.len());
+    let mut index_keys_to_delete: Vec<Vec<u8>> = Vec::new();
+    let mut segment_file = open_segment_write(cache_manager, segment_iden).await.ok();
+
+    for &offset in offsets {
+        tombstone_keys.push(deleted_offset_key(
+            &segment_iden.shard_name,
+            segment_iden.segment,
+            offset,
+        ));
+
+        let Some(record) = read_record_by_offset(
+            rocksdb_engine_handler,
+            segment_file.as_mut(),
+            segment_iden,
+            offset,
+        )
+        .await
+        else {
+            continue;
+        };
+
+        if let Some(key) = &record.metadata.key {
+            if let Some(index) =
+                get_index_data_by_key(rocksdb_engine_handler, &segment_iden.shard_name, key)?
+            {
+                if index.segment == segment_iden.segment && index.offset == offset {
+                    index_keys_to_delete
+                        .push(key_index_key(&segment_iden.shard_name, key).to_vec());
+                }
+            }
+        }
+
+        if let Some(tags) = &record.metadata.tags {
+            for tag in tags {
+                index_keys_to_delete
+                    .push(tag_index_key(&segment_iden.shard_name, tag, offset).into_bytes());
+            }
+        }
+    }
+
+    let cf = super::index::get_storage_cf(rocksdb_engine_handler)?;
+    let mut batch = WriteBatch::default();
+    for key in &tombstone_keys {
+        batch.put_cf(&cf, key.as_bytes(), [1u8]);
+    }
+    for key in &index_keys_to_delete {
+        batch.delete_cf(&cf, key);
+    }
+    rocksdb_engine_handler.write_batch(batch)?;
+    Ok(())
+}
+
+async fn read_record_by_offset(
+    rocksdb_engine_handler: &Arc<RocksDBEngine>,
+    segment_file: Option<&mut SegmentFile>,
+    segment_iden: &SegmentIdentity,
+    offset: u64,
+) -> Option<StorageRecord> {
+    let index = get_index_data_by_offset(rocksdb_engine_handler, segment_iden, offset).ok()??;
+    // get_index_data_by_offset does a floor-seek; only an exact hit refers to
+    // this offset.
+    if index.offset != offset || index.segment != segment_iden.segment {
+        return None;
+    }
+    let records = segment_file?
+        .read_by_positions(vec![index.position])
+        .await
+        .ok()?;
+    records.into_iter().next().map(|r| r.record)
+}
+
+/// Mark deleted every offset that belongs to a segment of `shard_name`.
+pub async fn delete_offsets(
+    cache_manager: &Arc<StorageCacheManager>,
+    rocksdb_engine_handler: &Arc<RocksDBEngine>,
+    shard_name: &str,
+    offsets: &[u64],
+) -> Result<(), StorageEngineError> {
+    let mut by_segment: BTreeMap<u32, Vec<u64>> = BTreeMap::new();
+    for &offset in offsets {
+        if let Some(segment) =
+            super::index::read::get_in_segment_by_offset(cache_manager, shard_name, offset)?
+        {
+            by_segment.entry(segment).or_default().push(offset);
+        }
+    }
+
+    for (segment, seg_offsets) in by_segment {
+        let segment_iden = SegmentIdentity::new(shard_name, segment);
+        delete_offsets_in_segment(
+            cache_manager,
+            rocksdb_engine_handler,
+            &segment_iden,
+            &seg_offsets,
+        )
+        .await?;
+    }
+    Ok(())
+}
 
 pub async fn delete_by_segment(
     cache_manager: &Arc<StorageCacheManager>,

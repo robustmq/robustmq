@@ -61,11 +61,8 @@ pub async fn register_agent(
 
 #[derive(Debug, Deserialize)]
 pub struct DiscoverAgentsArgs {
-    /// Full-text keyword search (e.g. "payment invoice").
+    /// Keyword search across agent name, description and skills (e.g. "payment invoice").
     pub text: Option<String>,
-    /// Semantic / natural-language search (e.g. "process a payment and generate invoice").
-    /// Takes priority over `text` when both are provided.
-    pub semantic: Option<String>,
     /// Maximum number of agents to return per page (default 20).
     pub limit: Option<u32>,
     /// Page number, starting from 1 (default 1).
@@ -78,7 +75,6 @@ pub async fn discover_agents(
 ) -> Result<Value, McpToolError> {
     let body = json!({
         "text": args.text,
-        "semantic": args.semantic,
         "limit": args.limit.unwrap_or(20),
         "page": args.page.unwrap_or(1),
     });

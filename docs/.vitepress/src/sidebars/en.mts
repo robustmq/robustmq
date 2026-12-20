@@ -78,6 +78,14 @@ const items = [
             { text: "Multi-Tenancy", link: "/en/RobustMQ-MQTT/MultiTenant" },
             { text: "Architecture", link: "/en/RobustMQ-MQTT/SystemArchitecture" },
             {
+                text: "Protocol Tutorials",
+                collapsed: true,
+                items: [
+                    { text: "MQTT 3.1.1 Protocol Tutorial", link: "/en/RobustMQ-MQTT/MQTT311Protocol" },
+                    { text: "MQTT 5.0 Protocol Tutorial", link: "/en/RobustMQ-MQTT/MQTT5Protocol" },
+                ],
+            },
+            {
                 text: "Features",
                 collapsed: true,
                 items: [
@@ -348,6 +356,7 @@ const items = [
     items: [
       { text: "Bench CLI Guide", link: "/en/Bench/Bench-CLI" },
       { text: "MQTT Bench Guide", link: "/en/Bench/MQTT-Bench" },
+      { text: "MQTT Soak Test", link: "/en/Bench/MQTT-Soak" },
       { text: "Meta Bench Guide", link: "/en/Bench/Meta-Bench" },
       { text: "Benchmark Report", link: "/en/Bench/Bench-Report" },
     ],
@@ -373,7 +382,8 @@ const items = [
         text: "Observability",
         collapsed: true,
         items: [
-          { text: "Prometheus Integration", link: "/en/Observability/Prometheus-Integration" },
+          { text: "Cross-Protocol Metrics", link: "/en/Observability/CrossProtocol" },
+{ text: "Prometheus Integration", link: "/en/Observability/Prometheus-Integration" },
           { text: "Infrastructure Metrics", link: "/en/Observability/Infrastructure-Metrics" },
           { text: "MQTT Specific Metrics", link: "/en/Observability/MQTT-Specific-Metrics" },
           { text: "Grafana Configuration Guide", link: "/en/Observability/Grafana-Configuration-Guide" },

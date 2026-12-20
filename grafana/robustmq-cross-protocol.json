@@ -1,0 +1,238 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "RobustMQ MQTT -> shared storage -> Kafka end-to-end observability",
+  "editable": true,
+  "graphTooltip": 0,
+  "id": 0,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "MQTT 写入速率 (msg/s)",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(mqtt_messages_received[1m])",
+          "legendFormat": "MQTT received"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Kafka 消费速率 (req/s)",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(kafka_requests_total{api=\"fetch\"}[1m])",
+          "legendFormat": "Kafka fetch"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "共享存储写入 (ops/s)",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(storage_engine_ops{operation=\"write\"}[1m])",
+          "legendFormat": "storage write"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "共享存储写入延迟 P99 (ms)",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum(rate(storage_engine_ops_duration_ms_bucket{operation=\"write\"}[1m])) by (le))",
+          "legendFormat": "write p99"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Kafka Produce / Fetch 速率 (req/s)",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(kafka_requests_total{api=\"produce\"}[1m])",
+          "legendFormat": "produce"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(kafka_requests_total{api=\"fetch\"}[1m])",
+          "legendFormat": "fetch"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Kafka 请求错误速率 (err/s)",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(kafka_request_errors_total{api=\"produce\"}[1m])",
+          "legendFormat": "produce errors"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(kafka_request_errors_total{api=\"fetch\"}[1m])",
+          "legendFormat": "fetch errors"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Kafka 请求耗时 P99 (ms)",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.99, sum(rate(kafka_request_duration_ms_bucket{api=\"produce\"}[1m])) by (le))",
+          "legendFormat": "produce p99"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.99, sum(rate(kafka_request_duration_ms_bucket{api=\"fetch\"}[1m])) by (le))",
+          "legendFormat": "fetch p99"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Kafka 处理字节速率 (B/s)",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(kafka_request_bytes_total{api=\"produce\"}[1m])",
+          "legendFormat": "produce bytes"
+        },
+        {
+          "refId": "B",
+          "expr": "rate(kafka_request_bytes_total{api=\"fetch\"}[1m])",
+          "legendFormat": "fetch bytes"
+        }
+      ],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        }
+      }
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": [
+    "robustmq",
+    "cross-protocol"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "RobustMQ Cross-Protocol (MQTT -> Kafka)",
+  "uid": "robustmq-cross-protocol",
+  "version": 1,
+  "refresh": "10s"
+}

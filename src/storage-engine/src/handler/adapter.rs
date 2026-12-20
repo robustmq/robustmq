@@ -558,9 +558,7 @@ impl StorageEngineHandler {
             }
 
             StorageType::EngineSegment => {
-                return Err(StorageEngineError::CommonErrorStr(
-                    "delete_by_offset operation is not supported".to_string(),
-                ));
+                self.delete_segment_offsets(shard_name, offsets).await?;
             }
 
             _ => {
@@ -568,6 +566,67 @@ impl StorageEngineHandler {
                     "Unsupported storage type {:?} for shard {} when delete by offset",
                     shard.config.storage_type, shard_name
                 )))
+            }
+        }
+        Ok(())
+    }
+
+    /// EngineSegment: mark offsets deleted. Each offset belongs to the segment
+    /// that holds its range, and reads on any replica of that segment serve
+    /// local data, so the tombstones are written on every replica of the
+    /// containing segment (the local node directly, remote replicas via
+    /// `DeleteReq`).
+    async fn delete_segment_offsets(
+        &self,
+        shard_name: &str,
+        offsets: &[u64],
+    ) -> Result<(), StorageEngineError> {
+        let broker_id = broker_config().broker_id;
+        let mut by_segment: std::collections::BTreeMap<u32, Vec<u64>> =
+            std::collections::BTreeMap::new();
+        for &offset in offsets {
+            if let Some(segment) = crate::filesegment::index::read::get_in_segment_by_offset(
+                &self.cache_manager,
+                shard_name,
+                offset,
+            )? {
+                by_segment.entry(segment).or_default().push(offset);
+            }
+        }
+
+        for (segment_seq, seg_offsets) in by_segment {
+            let segment_iden = crate::filesegment::SegmentIdentity::new(shard_name, segment_seq);
+            let Some(segment) = self.cache_manager.get_segment(&segment_iden) else {
+                return Err(StorageEngineError::SegmentNotExist(segment_iden.name()));
+            };
+
+            for replica in &segment.replicas {
+                if replica.node_id == broker_id {
+                    crate::filesegment::delete::delete_offsets_in_segment(
+                        &self.cache_manager,
+                        &self.rocksdb_engine_handler,
+                        &segment_iden,
+                        &seg_offsets,
+                    )
+                    .await?;
+                } else {
+                    let body = DeleteReqBody {
+                        shard_name: shard_name.to_string(),
+                        keys: Vec::new(),
+                        offsets: seg_offsets.clone(),
+                        delete_before_offset: None,
+                    };
+                    let resp = self
+                        .client_connection_manager
+                        .send_delete(replica.node_id, body)
+                        .await?;
+                    if resp.error_code != 0 {
+                        return Err(StorageEngineError::CommonErrorStr(format!(
+                            "Replica {} failed to delete offsets for shard {shard_name} (error_code={})",
+                            replica.node_id, resp.error_code
+                        )));
+                    }
+                }
             }
         }
         Ok(())

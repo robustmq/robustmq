@@ -15,8 +15,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::core::cache::KafkaCacheManager;
 use crate::core::consumer_group_meta::topic_uuid;
 use crate::handler::tenant::get_tenant;
+use crate::kafka::config::{get_topic_config_map, parse_topic_compression};
 use common_config::broker::broker_config;
 use futures_util::future::join_all;
 use kafka_protocol::error::ResponseError;
@@ -56,10 +58,13 @@ struct FetchUnit {
     partition_index: i32,
     plan: FetchUnitPlan,
     records: Vec<StorageRecord>,
+    /// Compression codec used to encode this partition's Fetch response batch.
+    compression: Compression,
 }
 
 pub async fn process_fetch(
     sdm: &Arc<StorageDriverManager>,
+    cache: &Arc<KafkaCacheManager>,
     req: &FetchRequest,
 ) -> Option<KafkaPacket> {
     let start = Instant::now();
@@ -72,13 +77,25 @@ pub async fn process_fetch(
     let mut units: Vec<FetchUnit> = Vec::new();
     for (topic_idx, fetch_topic) in req.topics.iter().enumerate() {
         let resolved_name = resolve_fetch_topic_name(sdm, fetch_topic);
+        let compression = match resolved_name.as_deref() {
+            Some(name) => resolve_topic_compression(sdm, cache, name).await,
+            None => Compression::None,
+        };
         let response_name = resolved_name
             .as_deref()
             .map(|n| TopicName(StrBytes::from_string(n.to_string())))
             .unwrap_or_else(|| fetch_topic.topic.clone());
         topic_idents.push((response_name, fetch_topic.topic_id));
         units.extend(
-            resolve_fetch_topic(sdm, topic_idx, fetch_topic, resolved_name.as_deref(), req).await,
+            resolve_fetch_topic(
+                sdm,
+                topic_idx,
+                fetch_topic,
+                resolved_name.as_deref(),
+                req,
+                compression,
+            )
+            .await,
         );
     }
 
@@ -166,6 +183,26 @@ pub async fn process_fetch(
         .with_session_id(0)
         .with_responses(topic_responses);
 
+    let has_error = resp.error_code != 0
+        || resp
+            .responses
+            .iter()
+            .flat_map(|t| t.partitions.iter())
+            .any(|p| p.error_code != 0);
+    let bytes: u64 = resp
+        .responses
+        .iter()
+        .flat_map(|t| t.partitions.iter())
+        .filter_map(|p| p.records.as_ref())
+        .map(|r| r.len() as u64)
+        .sum();
+    common_metrics::kafka::record_kafka_request(
+        "fetch",
+        start.elapsed().as_secs_f64() * 1000.0,
+        has_error,
+        bytes,
+    );
+
     Some(KafkaPacket::FetchResponse(resp))
 }
 
@@ -224,6 +261,7 @@ async fn resolve_fetch_topic(
     fetch_topic: &FetchTopic,
     resolved_name: Option<&str>,
     req: &FetchRequest,
+    compression: Compression,
 ) -> Vec<FetchUnit> {
     let to_error_units = |err: ResponseError| {
         fetch_topic
@@ -234,6 +272,7 @@ async fn resolve_fetch_topic(
                 partition_index: p.partition,
                 plan: FetchUnitPlan::Error(err),
                 records: Vec::new(),
+                compression,
             })
             .collect::<Vec<_>>()
     };
@@ -281,9 +320,27 @@ async fn resolve_fetch_topic(
                 partition_index: p.partition,
                 plan,
                 records: Vec::new(),
+                compression,
             }
         })
         .collect()
+}
+
+/// Resolve the compression codec to use when encoding Fetch responses for a
+/// topic, from its `compression.type` topic config. Cached briefly in the
+/// broker cache to avoid a config-service lookup on every Fetch.
+async fn resolve_topic_compression(
+    sdm: &Arc<StorageDriverManager>,
+    cache: &Arc<KafkaCacheManager>,
+    topic_name: &str,
+) -> Compression {
+    if let Some(compression) = cache.get_topic_compression(topic_name) {
+        return compression;
+    }
+    let configs = get_topic_config_map(sdm, topic_name).await;
+    let compression = parse_topic_compression(configs.get("compression.type").map(|v| v.as_str()));
+    cache.set_topic_compression(topic_name, compression);
+    compression
 }
 
 async fn read_fetch_unit(
@@ -372,7 +429,11 @@ fn kafka_record_from_storage(sequence: i32, record: &StorageRecord) -> Record {
     }
 }
 
-fn encode_fetch_records(shard_name: &str, records: &[StorageRecord]) -> Option<bytes::Bytes> {
+fn encode_fetch_records(
+    shard_name: &str,
+    records: &[StorageRecord],
+    compression: Compression,
+) -> Option<bytes::Bytes> {
     if records.is_empty() {
         return None;
     }
@@ -385,7 +446,7 @@ fn encode_fetch_records(shard_name: &str, records: &[StorageRecord]) -> Option<b
     let mut buf = bytes::BytesMut::new();
     let opts = RecordEncodeOptions {
         version: 2,
-        compression: Compression::None,
+        compression,
     };
     match RecordBatchEncoder::encode(&mut buf, kafka_records.iter(), &opts) {
         Ok(()) => Some(buf.freeze()),
@@ -418,7 +479,7 @@ fn build_partition_data(unit: &FetchUnit) -> PartitionData {
             log_start_offset,
             ..
         } => {
-            let records_bytes = encode_fetch_records(shard_name, &unit.records);
+            let records_bytes = encode_fetch_records(shard_name, &unit.records, unit.compression);
             let error_code =
                 partition_error_code(!unit.records.is_empty(), records_bytes.is_some());
             PartitionData::default()
@@ -507,7 +568,7 @@ mod tests {
 
     #[test]
     fn encode_fetch_records_returns_none_for_empty_input() {
-        assert!(encode_fetch_records("shard", &[]).is_none());
+        assert!(encode_fetch_records("shard", &[], Compression::None).is_none());
     }
 
     #[test]
@@ -516,7 +577,8 @@ mod tests {
             make_storage_record(0, None, b"one"),
             make_storage_record(1, Some(b"k"), b"two"),
         ];
-        let encoded = encode_fetch_records("shard", &records).expect("non-empty input encodes");
+        let encoded = encode_fetch_records("shard", &records, Compression::None)
+            .expect("non-empty input encodes");
 
         let mut buf = encoded;
         let batches = RecordBatchDecoder::decode_all(&mut buf).unwrap();
@@ -525,6 +587,36 @@ mod tests {
         assert_eq!(decoded[0].value.as_deref(), Some(b"one".as_ref()));
         assert_eq!(decoded[1].value.as_deref(), Some(b"two".as_ref()));
         assert_eq!(decoded[1].key.as_deref(), Some(b"k".as_ref()));
+    }
+
+    #[test]
+    fn encode_fetch_records_honors_requested_compression() {
+        let records = vec![
+            make_storage_record(0, None, b"one"),
+            make_storage_record(1, None, b"two"),
+        ];
+        for codec in [
+            Compression::Gzip,
+            Compression::Snappy,
+            Compression::Lz4,
+            Compression::Zstd,
+        ] {
+            let encoded =
+                encode_fetch_records("shard", &records, codec).expect("non-empty input encodes");
+            let mut buf = encoded;
+            let batches = RecordBatchDecoder::decode_all(&mut buf).unwrap();
+            assert_eq!(batches.len(), 1);
+            assert_eq!(batches[0].compression, codec);
+            assert_eq!(batches[0].records.len(), 2);
+            assert_eq!(
+                batches[0].records[0].value.as_deref(),
+                Some(b"one".as_ref())
+            );
+            assert_eq!(
+                batches[0].records[1].value.as_deref(),
+                Some(b"two".as_ref())
+            );
+        }
     }
 
     fn ensure_test_broker_config() {

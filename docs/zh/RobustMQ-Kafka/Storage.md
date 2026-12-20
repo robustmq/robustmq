@@ -50,17 +50,17 @@ offset(u64) | total_len(u32) | metadata_len(u32) | metadata
 这是 RobustMQ 与原生 Kafka 的核心差异所在:
 
 - **Produce(写)**:`RecordBatch` 被完整解码,展开成一条条独立记录后入库(生产者身份取自批次首条记录用于幂等校验)。
-- **Fetch(读)**:从存储读出记录后,**重新编码**为一个 **v2、无压缩**的 `RecordBatch` 返回给客户端。
+- **Fetch(读)**:从存储读出记录后,**重新编码**为一个 **v2** `RecordBatch` 返回给客户端(默认无压缩,按 topic `compression.type` 可用 gzip/snappy/lz4/zstd 压缩)。
 
 ## 与原生 Kafka 的差异及原因
 
 | 维度 | 原生 Kafka | RobustMQ |
 |---|---|---|
 | 存储单元 | 原样存储压缩后的 RecordBatch | 协议中立的解码记录 |
-| Fetch 路径 | zero-copy 直接下发原始批次 | 读出记录后重组为 v2 无压缩 RecordBatch |
-| 压缩 | 保留客户端压缩编码 | 存储层不保留原压缩批次 |
+| Fetch 路径 | zero-copy 直接下发原始批次 | 读出记录后重组为 v2 RecordBatch(按 `compression.type` 压缩) |
+| 压缩 | 保留客户端压缩编码 | 存储层不保留原压缩批次,配置 `compression.type` 时在 Fetch 时重新压缩 |
 | 多协议 | 仅 Kafka | 共享物理存储,其它协议视图需要显式且兼容的映射 |
 
-**为什么这样设计?** 因为 RobustMQ 的目标是"一份数据、多协议视图":若原样保存 Kafka 私有的压缩批次,兼容的其它协议视图就无法读取同一份记录。以"重组"换取存储层互操作能力是有意的权衡——前提是协议映射一致,代价是放弃 Kafka 的 zero-copy 与压缩透传。
+**为什么这样设计?** 因为 RobustMQ 的目标是"一份数据、多协议视图":若原样保存 Kafka 私有的压缩批次,兼容的其它协议视图就无法读取同一份记录。以"重组"换取存储层互操作能力是有意的权衡——前提是协议映射一致,代价是放弃 Kafka 的 zero-copy 与压缩透传(可通过 topic 的 `compression.type` 在 Fetch 时重新压缩)。
 
 > 相关:低水位推进与记录删除见 [DeleteRecords](./DeleteRecords.md);整体分层见 [系统架构](./SystemArchitecture.md)。

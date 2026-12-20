@@ -99,6 +99,19 @@ impl NatsBrokerServer {
     pub async fn start(&self) -> Result<(), std::io::Error> {
         let conf = broker_config();
 
+        // Load persisted mq9 forward rules from meta so rules created before
+        // this broker started are active immediately.
+        let rule_storage =
+            crate::storage::forward_rule::Mq9ForwardRuleStorage::new(self.client_pool.clone());
+        match rule_storage.list("").await {
+            Ok(rules) => {
+                for rule in rules {
+                    self.cache_manager.add_forward_rule(rule);
+                }
+            }
+            Err(e) => error!("Failed to load mq9 forward rules from meta: {}", e),
+        }
+
         start_sub_task(
             &self.subscribe_manager,
             SubTaskParams {

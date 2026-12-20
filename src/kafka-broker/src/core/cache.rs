@@ -15,6 +15,7 @@
 use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
 use kafka_protocol::error::ResponseError;
+use kafka_protocol::records::Compression;
 use metadata_struct::kafka::delegation_token::KafkaDelegationToken;
 use metadata_struct::kafka::quota::{KafkaClientQuota, QUOTA_DEFAULT_NAME};
 use metadata_struct::kafka::scram::KafkaScramCredential;
@@ -98,6 +99,20 @@ pub struct KafkaCacheManager {
     producer_id_counter: AtomicI64,
     // Per (producer_id, shard) sequence state for idempotent produce dedup.
     producer_sequences: DashMap<(i64, String), ProducerState>,
+    // Short-lived cache of each topic's `compression.type` config, used when
+    // encoding Fetch responses. Keyed by topic name.
+    topic_compression: DashMap<String, CachedTopicCompression>,
+}
+
+/// How long a cached topic `compression.type` is trusted before re-reading it
+/// from the resource-config store (an AlterConfigs on another broker is not
+/// pushed to this node).
+const TOPIC_COMPRESSION_CACHE_TTL_SECS: u64 = 5;
+
+#[derive(Clone, Copy, Debug)]
+pub struct CachedTopicCompression {
+    pub compression: Compression,
+    pub fetched_at: u64,
 }
 
 impl KafkaCacheManager {
@@ -111,7 +126,30 @@ impl KafkaCacheManager {
             sasl_sessions: DashMap::with_capacity(8),
             producer_id_counter: AtomicI64::new(1),
             producer_sequences: DashMap::with_capacity(8),
+            topic_compression: DashMap::with_capacity(8),
         }
+    }
+
+    /// Cached `compression.type` for a topic, if it is still fresh.
+    pub fn get_topic_compression(&self, topic_name: &str) -> Option<Compression> {
+        let now = common_base::tools::now_second();
+        self.topic_compression.get(topic_name).and_then(|entry| {
+            if now.saturating_sub(entry.fetched_at) < TOPIC_COMPRESSION_CACHE_TTL_SECS {
+                Some(entry.compression)
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn set_topic_compression(&self, topic_name: &str, compression: Compression) {
+        self.topic_compression.insert(
+            topic_name.to_string(),
+            CachedTopicCompression {
+                compression,
+                fetched_at: common_base::tools::now_second(),
+            },
+        );
     }
 
     /// Allocate a fresh idempotent-producer id (InitProducerId).

@@ -721,4 +721,464 @@ mod tests {
             })
             .await;
     }
+
+    // ═════════════════════════════════════════════════════════════════════════
+    // Cluster-level ISR tests — require a running 3-node cluster.
+    //   cargo test -p robustmq-test three_replica_ -- --ignored --nocapture
+    // ═════════════════════════════════════════════════════════════════════════
+
+    async fn create_three_replica_shard(
+        admin: &AdminHttpClient,
+        storage_type: &str,
+    ) -> (String, u32) {
+        let shard_name = unique_id();
+        let config = format!(
+            r#"{{"replica_num":{REPLICA_NUM},"max_segment_size":1073741824,"retention_sec":86400,"storage_type":"{storage_type}"}}"#
+        );
+        let create_resp: AdminServerResponse<serde_json::Value> = serde_json::from_str(
+            &admin
+                .create_shard(&ShardCreateReq {
+                    shard_name: shard_name.clone(),
+                    topic_name: None,
+                    desc: None,
+                    config,
+                })
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            create_resp.code, 0,
+            "create_shard failed: {:?}",
+            create_resp.error
+        );
+        sleep(Duration::from_secs(10)).await;
+        let segment_seq = active_segment_seq(admin, &shard_name).await;
+        (shard_name, segment_seq)
+    }
+
+    /// Wait until the segment has a leader, all 3 replicas placed and all in ISR.
+    async fn wait_leader_full_isr(
+        obs: &AdminHttpClient,
+        shard_name: &str,
+        segment_seq: u32,
+    ) -> u64 {
+        let t0 = Instant::now();
+        loop {
+            let d = checked_detail(obs, shard_name, segment_seq).await;
+            if d.segment.leader != 0
+                && d.segment.isr.len() == REPLICA_NUM
+                && d.segment.replicas.len() == REPLICA_NUM
+            {
+                return d.segment.leader;
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(90),
+                "segment {shard_name}/{segment_seq} did not reach leader + full ISR within 90s: \
+                 leader=n{} isr={:?} | {}",
+                d.segment.leader,
+                d.segment.isr,
+                replicas_line(&d)
+            );
+            sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    /// Send one acks=1 record and wait until all replicas have it. Proves the
+    /// fetcher pipeline is live before acks=all writes are attempted.
+    async fn preflight_write(
+        writer: &Arc<ClientConnectionManager>,
+        obs: &AdminHttpClient,
+        shard_name: &str,
+        segment_seq: u32,
+        leader: u64,
+    ) -> u64 {
+        let record = AdapterWriteRecord::new("", Bytes::from("preflight"));
+        let encoded = serialize::serialize(&record).unwrap();
+        let t0 = Instant::now();
+        loop {
+            let mut body = WriteReqBody::new(shard_name.to_string(), vec![encoded.clone()]);
+            body.acks = 1;
+            if writer.send_write_body(leader, body).await.is_ok() {
+                break;
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(60),
+                "preflight acks=1 write did not succeed within 60s"
+            );
+            sleep(Duration::from_secs(2)).await;
+        }
+        wait_full_and_caught_up(obs, shard_name, segment_seq, 1, "preflight").await;
+        1
+    }
+
+    async fn try_checked_detail(
+        admin: &AdminHttpClient,
+        shard_name: &str,
+        segment_seq: u32,
+    ) -> Option<SegmentDetailResp> {
+        let d = admin
+            .get_segment_detail::<_, SegmentDetailResp>(&SegmentDetailReq {
+                shard_name: shard_name.to_string(),
+                segment_seq,
+            })
+            .await
+            .ok()?;
+        for r in &d.replicas {
+            assert!(
+                r.high_watermark <= r.leo,
+                "INVARIANT hw<=leo violated on n{}: hw={} leo={} (shard {shard_name})",
+                r.node_id,
+                r.high_watermark,
+                r.leo
+            );
+        }
+        Some(d)
+    }
+
+    /// Tolerant variant of `wait_full_and_caught_up`: the admin node may be
+    /// briefly unreachable while it restarts, so connection errors retry until
+    /// the deadline instead of panicking.
+    async fn wait_full_and_caught_up_tolerant(
+        admin_url: &str,
+        shard_name: &str,
+        segment_seq: u32,
+        target: u64,
+        stage: &str,
+    ) -> SegmentDetailResp {
+        let obs = AdminHttpClient::new(admin_url);
+        let deadline = Duration::from_secs(150);
+        let start = Instant::now();
+        let mut last = String::from("no response from admin API");
+        loop {
+            if let Some(d) = try_checked_detail(&obs, shard_name, segment_seq).await {
+                let full = d.segment.leader != 0
+                    && d.segment.isr.len() == REPLICA_NUM
+                    && d.segment.replicas.len() == REPLICA_NUM;
+                let caught = d.replicas.len() == REPLICA_NUM
+                    && d.replicas.iter().all(|r| {
+                        r.available
+                            && r.in_isr
+                            && r.leo == target
+                            && r.high_watermark == target
+                            && r.log_start_offset == 0
+                    });
+                if full && caught {
+                    return d;
+                }
+                last = format!(
+                    "leader=n{} isr={:?} | {}",
+                    d.segment.leader,
+                    d.segment.isr,
+                    replicas_line(&d)
+                );
+            }
+            if start.elapsed() > deadline {
+                panic!("[{stage}] not full-ISR + leo=hw={target} within {deadline:?}: {last}");
+            }
+            sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// All three nodes must agree on leader / epoch / ISR and each must hold
+    /// every committed record.
+    async fn assert_all_nodes_agree(
+        shard_name: &str,
+        segment_seq: u32,
+        expected_leader: u64,
+        expected_epoch: u32,
+        expected_isr: &[u64],
+        cumulative: u64,
+    ) {
+        for n in NODES {
+            let dn =
+                checked_detail(&AdminHttpClient::new(admin_url(n)), shard_name, segment_seq).await;
+            assert_eq!(
+                dn.segment.leader, expected_leader,
+                "node{n} leader mismatch"
+            );
+            assert_eq!(
+                dn.segment.leader_epoch, expected_epoch,
+                "node{n} epoch mismatch"
+            );
+            assert_eq!(&sorted_isr(&dn), expected_isr, "node{n} isr mismatch");
+            let (leo_n, hw_n) = dn
+                .replicas
+                .iter()
+                .find(|r| r.node_id == n)
+                .map(|r| (r.leo, r.high_watermark))
+                .unwrap_or((0, 0));
+            assert_eq!(leo_n, cumulative, "node{n} leo mismatch");
+            assert_eq!(hw_n, cumulative, "node{n} hw mismatch");
+        }
+    }
+
+    // Basic three-replica replication: acks=all commits on all replicas, all
+    // nodes agree on metadata, and the records are readable back.
+    #[tokio::test]
+    #[ignore = "requires a running 3-node cluster"]
+    async fn three_replica_replication_roundtrip() {
+        const BATCH: u64 = 20;
+
+        let admin = create_test_env().await;
+        let (shard_name, segment_seq) = create_three_replica_shard(&admin, "EngineRocksDB").await;
+        let writer = build_write_client();
+        let obs = AdminHttpClient::new(admin_url(2));
+
+        let leader = wait_leader_full_isr(&obs, &shard_name, segment_seq).await;
+        let mut cumulative = preflight_write(&writer, &obs, &shard_name, segment_seq, leader).await;
+
+        write_acks_all(&writer, leader, &shard_name, cumulative, BATCH).await;
+        cumulative += BATCH;
+        let d = wait_full_and_caught_up(&obs, &shard_name, segment_seq, cumulative, "after-write")
+            .await;
+
+        assert_eq!(sorted_isr(&d), vec![1, 2, 3]);
+        assert_all_nodes_agree(
+            &shard_name,
+            segment_seq,
+            d.segment.leader,
+            d.segment.leader_epoch,
+            &[1, 2, 3],
+            cumulative,
+        )
+        .await;
+
+        let read = read_back_count(&writer, d.segment.leader, &shard_name, cumulative).await;
+        assert_eq!(
+            read, cumulative,
+            "read-back returned {read} records, expected {cumulative}"
+        );
+
+        let _ = admin
+            .delete_shard(&ShardDeleteReq {
+                shard_name: shard_name.clone(),
+            })
+            .await;
+    }
+
+    // A follower that goes down misses the ISR-shrink and write notifications;
+    // on restart it must converge through the reconcile path (metadata pull +
+    // follower fetch) and rejoin the ISR as a follower with a caught-up log.
+    #[tokio::test]
+    #[ignore = "requires a running 3-node cluster; restarts one broker process"]
+    async fn three_replica_follower_rejoin() {
+        const BATCH: u64 = 20;
+
+        let admin = create_test_env().await;
+        let (shard_name, segment_seq) = create_three_replica_shard(&admin, "EngineRocksDB").await;
+        let writer = build_write_client();
+        let obs = AdminHttpClient::new(admin_url(1));
+
+        let leader = wait_leader_full_isr(&obs, &shard_name, segment_seq).await;
+        let mut cumulative = preflight_write(&writer, &obs, &shard_name, segment_seq, leader).await;
+
+        let victim = NODES
+            .iter()
+            .copied()
+            .find(|&n| n != leader)
+            .expect("a follower exists");
+        let observer_node = NODES
+            .iter()
+            .copied()
+            .find(|&n| n != victim)
+            .expect("an observer exists");
+        let observer = AdminHttpClient::new(admin_url(observer_node));
+
+        // ── kill the follower and wait for it to leave the ISR ──
+        kill_node(victim).await;
+        {
+            let t0 = Instant::now();
+            loop {
+                let d = checked_detail(&observer, &shard_name, segment_seq).await;
+                if !d.segment.isr.contains(&victim) {
+                    assert_eq!(
+                        d.segment.isr.len(),
+                        REPLICA_NUM - 1,
+                        "expected ISR size {} after killing n{victim}, got {:?}",
+                        REPLICA_NUM - 1,
+                        d.segment.isr
+                    );
+                    break;
+                }
+                assert!(
+                    t0.elapsed() < Duration::from_secs(55),
+                    "n{victim} not removed from ISR within 55s: leader=n{} isr={:?}",
+                    d.segment.leader,
+                    d.segment.isr
+                );
+                sleep(Duration::from_secs(1)).await;
+            }
+        }
+
+        // ── degraded write: acks=all commits on the two survivors ──
+        write_acks_all(&writer, leader, &shard_name, cumulative, BATCH).await;
+        cumulative += BATCH;
+        {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let d = checked_detail(&observer, &shard_name, segment_seq).await;
+                let survivors: Vec<_> = d.replicas.iter().filter(|r| r.node_id != victim).collect();
+                if survivors.len() == REPLICA_NUM - 1
+                    && survivors.iter().all(|r| {
+                        r.available
+                            && r.leo == cumulative
+                            && r.high_watermark == cumulative
+                            && r.log_start_offset == 0
+                    })
+                {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "degraded acks=all write did not commit within 30s: {}",
+                    replicas_line(&d)
+                );
+                sleep(Duration::from_millis(500)).await;
+            }
+        }
+
+        // ── restart the follower and wait for it to catch up ──
+        restart_node(victim);
+        let d = wait_full_and_caught_up_tolerant(
+            &admin_url(observer_node),
+            &shard_name,
+            segment_seq,
+            cumulative,
+            "after-rejoin",
+        )
+        .await;
+
+        assert_eq!(
+            sorted_isr(&d),
+            vec![1, 2, 3],
+            "ISR must recover to {{1,2,3}}"
+        );
+        assert_eq!(d.segment.leader, leader, "leader must not change");
+        assert_ne!(
+            d.segment.leader, victim,
+            "restarted follower must rejoin as follower, not leader"
+        );
+
+        assert_all_nodes_agree(
+            &shard_name,
+            segment_seq,
+            d.segment.leader,
+            d.segment.leader_epoch,
+            &[1, 2, 3],
+            cumulative,
+        )
+        .await;
+
+        let read = read_back_count(&writer, d.segment.leader, &shard_name, cumulative).await;
+        assert_eq!(read, cumulative);
+
+        let hits = scan_logs();
+        assert!(
+            hits.is_empty(),
+            "unexpected log lines after follower rejoin:\n{}",
+            hits.join("\n")
+        );
+
+        let _ = admin
+            .delete_shard(&ShardDeleteReq {
+                shard_name: shard_name.clone(),
+            })
+            .await;
+    }
+
+    // All three nodes are stopped at once. On staggered restart the cluster
+    // must recover the active segment (elect a leader from the replicas with
+    // the highest LEO), keep every committed record, and resume acks=all writes.
+    #[tokio::test]
+    #[ignore = "requires a running 3-node cluster; restarts all broker processes"]
+    async fn three_replica_all_crash_recovery() {
+        const BATCH: u64 = 20;
+
+        let admin = create_test_env().await;
+        let (shard_name, segment_seq) = create_three_replica_shard(&admin, "EngineRocksDB").await;
+        let writer = build_write_client();
+        let obs = AdminHttpClient::new(admin_url(2));
+
+        let leader = wait_leader_full_isr(&obs, &shard_name, segment_seq).await;
+        let mut cumulative = preflight_write(&writer, &obs, &shard_name, segment_seq, leader).await;
+        write_acks_all(&writer, leader, &shard_name, cumulative, BATCH).await;
+        cumulative += BATCH;
+        wait_full_and_caught_up(&obs, &shard_name, segment_seq, cumulative, "before-crash").await;
+
+        // ── stop every node (graceful SIGINT) ──
+        for n in NODES {
+            kill_node(n).await;
+        }
+        sleep(Duration::from_secs(2)).await;
+
+        // ── staggered restart, mirroring scripts/cluster.sh startup order ──
+        restart_node(1);
+        sleep(Duration::from_secs(8)).await;
+        restart_node(2);
+        sleep(Duration::from_secs(9)).await;
+        restart_node(3);
+        sleep(Duration::from_secs(13)).await;
+
+        let d = wait_full_and_caught_up_tolerant(
+            &admin_url(1),
+            &shard_name,
+            segment_seq,
+            cumulative,
+            "after-all-crash",
+        )
+        .await;
+        assert_eq!(replica_ids(&d), vec![1, 2, 3]);
+        assert_eq!(sorted_isr(&d), vec![1, 2, 3]);
+        assert!(
+            NODES.contains(&d.segment.leader),
+            "no valid leader elected after all-crash recovery: n{}",
+            d.segment.leader
+        );
+
+        // ── committed data survived the crash ──
+        let read = read_back_count(&writer, d.segment.leader, &shard_name, cumulative).await;
+        assert_eq!(
+            read, cumulative,
+            "read-back after recovery returned {read}, expected {cumulative}"
+        );
+
+        // ── cluster is writable again ──
+        write_acks_all(&writer, d.segment.leader, &shard_name, cumulative, BATCH).await;
+        cumulative += BATCH;
+        let d = wait_full_and_caught_up_tolerant(
+            &admin_url(1),
+            &shard_name,
+            segment_seq,
+            cumulative,
+            "after-recovery-write",
+        )
+        .await;
+
+        assert_all_nodes_agree(
+            &shard_name,
+            segment_seq,
+            d.segment.leader,
+            d.segment.leader_epoch,
+            &[1, 2, 3],
+            cumulative,
+        )
+        .await;
+
+        let read = read_back_count(&writer, d.segment.leader, &shard_name, cumulative).await;
+        assert_eq!(read, cumulative);
+
+        let hits = scan_logs();
+        assert!(
+            hits.is_empty(),
+            "unexpected log lines after all-crash recovery:\n{}",
+            hits.join("\n")
+        );
+
+        let _ = admin
+            .delete_shard(&ShardDeleteReq {
+                shard_name: shard_name.clone(),
+            })
+            .await;
+    }
 }

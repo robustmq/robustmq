@@ -37,3 +37,4 @@ type ArcLockRateLimiter = Arc<
 >;
 pub mod global;
 pub mod mqtt;
+pub mod nats;

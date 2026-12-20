@@ -136,6 +136,7 @@ pub async fn fetch_messages(
             num_msgs: args.max_messages,
             max_wait_ms: args.max_wait_ms,
         }),
+        shared: None,
     };
 
     let payload = Bytes::from(serde_json::to_string(&req)?);

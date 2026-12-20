@@ -25,15 +25,14 @@ import java.util.concurrent.ExecutionException;
 
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
-import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.UnsupportedVersionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 /**
- * Transactions are not implemented, so the transaction admin APIs and
- * DescribeProducers are deliberately not advertised. They must therefore fail
- * fast with UnsupportedVersion rather than hang (the old behaviour was a handler
+ * Transactions are not implemented, so the transaction admin APIs are
+ * deliberately not advertised. They must therefore fail fast with
+ * UnsupportedVersion rather than hang (the old behaviour was a handler
  * returning no response, leaving the client waiting until timeout).
  */
 class TransactionUnsupportedTest {
@@ -61,17 +60,6 @@ class TransactionUnsupportedTest {
     void describeTransactionsIsUnsupported() throws Exception {
         try (Admin admin = fastAdmin()) {
             assertUnsupported(() -> admin.describeTransactions(List.of("txn-" + UUID.randomUUID()))
-                    .all().get());
-        }
-    }
-
-    @Test
-    void describeProducersIsUnsupported() throws Exception {
-        String topic = "it-dp-" + UUID.randomUUID();
-        try (Admin admin = fastAdmin()) {
-            admin.createTopics(List.of(new org.apache.kafka.clients.admin.NewTopic(topic, 1, (short) 1)))
-                    .all().get();
-            assertUnsupported(() -> admin.describeProducers(List.of(new TopicPartition(topic, 0)))
                     .all().get());
         }
     }

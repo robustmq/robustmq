@@ -53,7 +53,7 @@ Each record a consumer reads keeps its full fields:
 | headers | Returned as-is |
 | offset | The continuous offset assigned by the storage layer |
 
-> **Compression**: regardless of the producer's compression, `Fetch` currently **always returns uncompressed batches** (see [Producer · Compression](./Producer.md#compression)).
+> **Compression**: `Fetch` re-encodes response batches according to the topic's `compression.type` (unset or `producer` returns uncompressed batches; see [Producer · Compression](./Producer.md#compression)).
 
 ## Related
 

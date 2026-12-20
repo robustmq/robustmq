@@ -33,7 +33,7 @@ The following standard Kafka topic config keys can be stored and echoed back cor
 Topic config today behaves as **"storable, echoable, with correct dynamic-source marking"**, but **most keys are not yet fully wired into engine behavior**:
 
 - A written config is persisted, and `DescribeConfigs` echoes it back with the correct dynamic source marking (dynamic topic config).
-- However, the value does **not necessarily change actual engine behavior** yet. For example, `retention.ms` is only partially applied; `cleanup.policy=compact`, `compression.type`, etc. are mostly not enforced in the storage engine yet.
+- However, the value does **not necessarily change actual engine behavior** yet. For example, `retention.ms` is only partially applied; `cleanup.policy=compact` etc. are not enforced in the storage engine yet; `compression.type` is applied to `Fetch` response batch encoding.
 - Think of topic config as "metadata first": the API and echo are ready; behavior enforcement is being filled in incrementally.
 
 Config enforcement is on the [Roadmap](../Roadmap.md).

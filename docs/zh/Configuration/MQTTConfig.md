@@ -46,6 +46,29 @@ quic_port = 9083
 | `websockets_port` | `u32` | `8085` | MQTT over WebSocket Secure 端口 |
 | `quic_port` | `u32` | `9083` | MQTT over QUIC 端口 |
 
+#### Advertiser：按端口识别 Tenant
+
+可以为租户配置专用的监听端口：客户端连到哪个端口，就归属于该端口绑定的租户，无需在 client_id / username 中携带 `<tenant>@` 前缀，也无需设置 MQTT 5 `tenant` user-property。
+
+```toml
+[[mqtt_runtime.server.advertiser]]
+tenant = "tenant_a"
+tcp_port = 1884
+tls_port = 1886
+
+[[mqtt_runtime.server.advertiser]]
+tenant = "tenant_b"
+tcp_port = 1887
+```
+
+| 配置项 | 类型 | 默认值 | 说明 |
+|--------|------|--------|------|
+| `tenant` | `string` | 必填 | 绑定到该监听端口的租户名称，需为已存在的租户 |
+| `tcp_port` | `u32` | `0` | 该租户专用的 MQTT over TCP 端口，`0` 表示不启用 |
+| `tls_port` | `u32` | `0` | 该租户专用的 MQTT over TLS 端口，`0` 表示不启用 |
+
+> 端口绑定的租户优先级最高，会覆盖 CONNECT 包中携带的租户信息（user-property / username / client_id 前缀）。监听端口不能与主监听端口或其它 advertiser 条目重复。
+
 ---
 
 ## 2. MQTT 认证与运行时配置

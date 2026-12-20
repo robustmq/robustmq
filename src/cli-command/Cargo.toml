@@ -32,11 +32,8 @@ serde.workspace = true
 chrono.workspace = true
 metadata-struct.workspace = true
 
-[target.'cfg(all(not(windows), not(robustmq_system_paho)))'.dependencies]
-paho-mqtt = { workspace = true, features = ["bundled", "ssl"] }
-
-# Link a system-installed libpaho (no cmake); enable with `--cfg robustmq_system_paho`.
-[target.'cfg(all(not(windows), robustmq_system_paho))'.dependencies]
+# Link a system-installed libpaho (no cmake).
+[target.'cfg(not(windows))'.dependencies]
 paho-mqtt = { workspace = true, features = ["ssl"] }
 
 [target.'cfg(windows)'.dependencies]

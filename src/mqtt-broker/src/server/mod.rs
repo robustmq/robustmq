@@ -48,6 +48,8 @@ use tracing::error;
 pub struct Server {
     tcp_server: TcpServer,
     tls_server: TcpServer,
+    /// Extra listeners bound to a specific tenant (Advertiser): (server, port, tls).
+    advertiser_servers: Vec<(TcpServer, u32, bool)>,
     ws_server: WebSocketServer,
     quic_server: QuicServer,
 }
@@ -128,11 +130,46 @@ impl Server {
         });
 
         server_context.network_type = NetworkConnectionType::QUIC;
-        let quic_server = QuicServer::new(name.clone(), server_context);
+        let quic_server = QuicServer::new(name.clone(), server_context.clone());
+
+        // Advertiser listeners: dedicated TCP / TLS ports bound to a tenant.
+        let mut advertiser_servers = Vec::new();
+        let mut used_ports = std::collections::HashSet::new();
+        for item in &conf.mqtt_runtime.server.advertiser {
+            if item.tenant.is_empty() {
+                tracing::warn!("Skip MQTT advertiser listener without tenant");
+                continue;
+            }
+            for (port, tls) in [(item.tcp_port, false), (item.tls_port, true)] {
+                if port == 0 {
+                    continue;
+                }
+                if !used_ports.insert(port) {
+                    tracing::warn!(
+                        "Skip MQTT advertiser listener for tenant [{}] on duplicated port {}",
+                        item.tenant,
+                        port
+                    );
+                    continue;
+                }
+                let mut advertiser_context = server_context.clone();
+                advertiser_context.network_type = if tls {
+                    NetworkConnectionType::Tls
+                } else {
+                    NetworkConnectionType::Tcp
+                };
+                advertiser_servers.push((
+                    TcpServer::new(RobustMQProtocol::MQTT4, advertiser_context),
+                    port,
+                    tls,
+                ));
+            }
+        }
 
         let server = Server {
             tcp_server,
             tls_server,
+            advertiser_servers,
             ws_server,
             quic_server,
         };
@@ -149,6 +186,10 @@ impl Server {
         self.tls_server
             .start(true, conf.mqtt_runtime.server.tls_port)
             .await?;
+
+        for (server, port, tls) in &self.advertiser_servers {
+            server.start(*tls, *port).await?;
+        }
 
         let ws_server = self.ws_server.clone();
         tokio::spawn(Box::pin(async move {
@@ -175,6 +216,9 @@ impl Server {
     pub async fn stop(&self) {
         self.tcp_server.stop().await;
         self.tls_server.stop().await;
+        for (server, _, _) in &self.advertiser_servers {
+            server.stop().await;
+        }
         self.quic_server.stop().await;
     }
 }

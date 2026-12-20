@@ -88,12 +88,15 @@ fn eval_cel_to_json(program: &Program, record: &Map<String, Value>) -> Result<Va
     })?;
 
     for (key, value) in record {
-        let cel_value = cel::to_value(value).map_err(|e| {
-            CommonError::CommonError(format!("failed to convert field '{key}' to cel: {e}"))
-        })?;
-        context.add_variable(key, cel_value).map_err(|e| {
-            CommonError::CommonError(format!("failed to add cel variable '{key}': {e}"))
-        })?;
+        // Only expose top-level fields whose names are valid CEL identifiers.
+        // Other keys stay reachable through `record["key"]`; failing to add
+        // such a variable must not abort the whole rule.
+        if key == "record" || !is_cel_identifier(key) {
+            continue;
+        }
+        if let Ok(cel_value) = cel::to_value(value) {
+            let _ = context.add_variable(key, cel_value);
+        }
     }
 
     let result = program
@@ -102,6 +105,15 @@ fn eval_cel_to_json(program: &Program, record: &Map<String, Value>) -> Result<Va
     result
         .json()
         .map_err(|e| CommonError::CommonError(format!("failed to convert cel value to json: {e}")))
+}
+
+fn is_cel_identifier(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
@@ -157,6 +169,26 @@ mod tests {
             .unwrap_or(false));
         let temp_f = row.get("temp_f").and_then(|v| v.as_f64()).unwrap();
         assert!((temp_f - 97.7).abs() < 1e-9);
+    }
+
+    #[test]
+    fn operator_set_cel_ignores_non_identifier_field_names() {
+        let params = FilterSetParams {
+            rules: vec![SetRule {
+                target_field: "device".to_string(),
+                value: SetValue::Cel {
+                    expr: r#"record["device-id"]"#.to_string(),
+                },
+            }],
+        };
+        let data = vec![make_record(&[
+            ("device-id", json!("d-1")),
+            ("1st-field", json!("ok")),
+            ("temp", json!(10)),
+        ])];
+
+        let result = operator_set(&params, &data).unwrap();
+        assert_eq!(result[0].get("device"), Some(&json!("d-1")));
     }
 
     #[test]

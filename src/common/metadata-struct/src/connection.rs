@@ -54,6 +54,10 @@ pub struct NetworkConnection {
     pub connection_id: u64,
     pub protocol: Option<RobustMQProtocol>,
     pub addr: SocketAddr,
+    /// Local listener port that accepted this connection. Used to identify
+    /// the tenant when a listener port is bound to a tenant (Advertiser).
+    #[serde(default)]
+    pub listen_port: u32,
     pub last_heartbeat_time: u64,
     pub create_time: u64,
     pub mark_close: u64,
@@ -73,11 +77,17 @@ impl NetworkConnection {
             connection_id,
             protocol: None,
             addr,
+            listen_port: 0,
             last_heartbeat_time: now_second(),
             create_time: now_second(),
             connection_stop_sx,
             mark_close: 0,
         }
+    }
+
+    pub fn with_listen_port(mut self, listen_port: u32) -> Self {
+        self.listen_port = listen_port;
+        self
     }
 
     pub fn connection_id(&self) -> u64 {

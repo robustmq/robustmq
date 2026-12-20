@@ -40,6 +40,7 @@ pub(crate) async fn acceptor_process(
     global_limit_manager: Arc<GlobalRateLimiterManager>,
     codec: RobustMQCodec,
     stop_sx: broadcast::Sender<bool>,
+    listen_port: u32,
 ) {
     for index in 1..=accept_thread_num {
         let endpoint = endpoint_arc.clone();
@@ -85,7 +86,8 @@ pub(crate) async fn acceptor_process(
                                                 NetworkConnectionType::QUIC,
                                                 client_addr,
                                                 Some(connection_stop_sx.clone())
-                                            );
+                                            )
+                                            .with_listen_port(listen_port);
 
                                             connection_manager.add_connection(connection.clone());
                                             connection_manager.add_mqtt_quic_write(connection.connection_id, codec_write);

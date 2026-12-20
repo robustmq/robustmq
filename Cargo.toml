@@ -41,11 +41,9 @@ members = [
     "src/common/rate-limit",
     "src/common/system-info",
     "src/common/node-call",
-    "src/common/llm-engine",
     "src/common/healthy",
     "src/common/security",
     "src/common/group",
-    "src/common/search-engine",
     "src/protocol",
     "src/connector",
     "src/storage-engine",
@@ -95,11 +93,16 @@ tokio-util = { version = "0.7.18", default-features = false, features = [
     "time",
 ] }
 futures = "0.3.31"
-lancedb = "0.27"
 futures-util = "0.3.31"
 async-trait = "0.1.88"
 async-stream = "0.3.6"
-async-nats = "0.38"
+async-nats = { version = "0.47", default-features = false, features = [
+    "server_2_10",
+    "server_2_11",
+    "server_2_12",
+    "ring",
+    "nuid",
+] }
 async-channel = "2.3"
 
 # ====================
@@ -179,7 +182,7 @@ pbkdf2 = "0.12.2"
 hmac = "0.12.1"
 hex = "0.4.3"
 base64 = "0.22.1"
-jsonwebtoken = { version = "10.0.0", default-features = false, features = [
+jsonwebtoken = { version = "12.0.0", default-features = false, features = [
     "use_pem",
     "rust_crypto",
 ] }
@@ -218,8 +221,8 @@ amq-protocol = "7.2.3"
 cookie-factory = "0.3.3"
 nom = { version = "7.0", features = ["std"] }
 elasticsearch = { version = "8.19.0-alpha.1", default-features = false }
-# `bundled` (builds Paho C via cmake) is enabled per-target in member crates so a
-# host can opt into linking a system libpaho with `--cfg robustmq_system_paho`.
+# Non-Windows builds link a system-installed libpaho (no cmake); Windows builds
+# use the bundled Paho C library.
 paho-mqtt = { version = "0.13.3", default-features = false }
 clickhouse = "0.14.2"
 scylla = "0.15"
@@ -290,8 +293,6 @@ reqwest = { version = "0.12.23", default-features = false, features = [
     "rustls-tls",
     "http2",
 ] }
-genai = "0.5.3"
-fastembed = "4"
 tempfile = "3.27.0"
 chrono = { version = "0.4.44", default-features = false, features = ["std", "clock"] }
 bson = "2.9"
@@ -367,11 +368,9 @@ rate-limit = { path = "src/common/rate-limit" }
 pprof-monitor = { path = "src/common/pprof-monitor" }
 system-info = { path = "src/common/system-info" }
 node-call = { path = "src/common/node-call" }
-llm-engine = { path = "src/common/llm-engine" }
 common-healthy = { path = "src/common/healthy" }
 common-security = { path = "src/common/security" }
 common-group = { path = "src/common/group" }
-search-engine = { path = "src/common/search-engine" }
 # Protocol & Macros
 protocol = { path = "src/protocol" }
 connector = { path = "src/connector" }

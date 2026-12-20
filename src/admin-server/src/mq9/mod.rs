@@ -13,4 +13,6 @@
 // limitations under the License.
 
 pub mod agent;
+pub mod audit;
+pub mod forward_rule;
 pub mod mail;

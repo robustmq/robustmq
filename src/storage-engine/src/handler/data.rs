@@ -158,6 +158,23 @@ pub async fn delete_data_req(
                     .await?;
             }
         }
+        StorageType::EngineSegment => {
+            if !body.keys.is_empty() {
+                return Err(StorageEngineError::CommonErrorStr(format!(
+                    "delete_by_key is not supported for storage type {:?}",
+                    shard.config.storage_type
+                )));
+            }
+            if !body.offsets.is_empty() {
+                crate::filesegment::delete::delete_offsets(
+                    cache_manager,
+                    &rocksdb_storage_engine.rocksdb_engine_handler,
+                    shard_name,
+                    &body.offsets,
+                )
+                .await?;
+            }
+        }
         _ => {
             return Err(StorageEngineError::CommonErrorStr(format!(
                 "delete is not supported for storage type {:?}",

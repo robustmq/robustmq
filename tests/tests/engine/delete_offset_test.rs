@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// EngineSegment does not support delete_by_offset; only EngineMemory and EngineRocksDB are tested.
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -77,6 +75,12 @@ mod tests {
     #[tokio::test]
     async fn delete_offset_by_rocksdb() {
         let config = r#"{"replica_num":1,"max_segment_size":1073741824,"retention_sec":86400,"storage_type":"EngineRocksDB"}"#;
+        run_delete_offset_test(config).await;
+    }
+
+    #[tokio::test]
+    async fn delete_offset_by_filesegment() {
+        let config = r#"{"replica_num":1,"max_segment_size":1073741824,"retention_sec":86400,"storage_type":"EngineSegment"}"#;
         run_delete_offset_test(config).await;
     }
 

@@ -29,12 +29,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing::error;
 
-/// Send INFO + PING to the client immediately after a NATS connection is established.
+/// Send INFO to the client immediately after a NATS connection is established.
 ///
-/// Standard NATS handshake: Server → INFO, Server → PING, Client → CONNECT, Client → PONG.
-/// The PING prompts the client to complete the handshake without waiting for the
-/// keep-alive tick. TCP_NODELAY is set on the socket so both packets are flushed immediately.
-#[allow(clippy::needless_return)]
+/// Standard NATS handshake (matching nats-server): Server → INFO, Client →
+/// CONNECT + PING, Server → PONG. The server must NOT send its own PING here:
+/// clients (`nats` CLI, Go client) expect the first reply to their handshake
+/// PING to be PONG and fail with "expected 'PONG', got 'PING'" otherwise.
+/// Server-initiated PINGs are sent later by the keep-alive task.
 pub async fn send_nats_info(
     node_cache: &Arc<NodeCacheManager>,
     connection_id: u64,
@@ -58,20 +59,6 @@ pub async fn send_nats_info(
         .await
     {
         error!(connection_id, "Failed to send NATS INFO: {}", e);
-        return;
-    }
-
-    let ping_wrapper = RobustMQPacketWrapper {
-        protocol: RobustMQProtocol::NATS,
-        extend: RobustMQWrapperExtend::NATS(NatsWrapperExtend {}),
-        packet: RobustMQPacket::NATS(NatsPacket::Ping),
-    };
-
-    if let Err(e) = connection_manager
-        .write_tcp_frame(connection_id, ping_wrapper)
-        .await
-    {
-        error!(connection_id, "Failed to send NATS PING: {}", e);
     }
 }
 
