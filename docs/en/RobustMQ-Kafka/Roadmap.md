@@ -13,6 +13,9 @@ RobustMQ Kafka already lets standard Kafka clients work end-to-end with fairly b
 | Consumer groups | Classic protocol + next-gen KIP-848 (server-side assignment) side by side |
 | Topic management | Create / delete / add partitions |
 | Config read/write | `DescribeConfigs` / `AlterConfigs` / `IncrementalAlterConfigs` (store + echo) |
+| Fetch compression | `Fetch` responses encoded per topic `compression.type` (gzip/snappy/lz4/zstd/uncompressed) |
+| DescribeProducers | Returns an empty active-producers list |
+| Advertiser | Identifies the tenant by listener port and advertises the matching listener in Metadata/FindCoordinator |
 | Authentication | SASL / SCRAM (SHA-256 / SHA-512) |
 | ACL / quota | Metadata store/read (not yet enforced) |
 | Delegation tokens | Create / renew / expire / describe |
@@ -23,7 +26,6 @@ RobustMQ Kafka already lets standard Kafka clients work end-to-end with fairly b
 
 | Capability | Notes |
 |---|---|
-| Fetch compression | Compression encoding in `Fetch` responses |
 | Incremental fetch session | Reduces full metadata transfer |
 | `leader_epoch` semantics | More complete leader epoch fencing / validation |
 | Config enforcement | Make stored topic config (e.g. `retention.ms`, `cleanup.policy`) actually drive engine behavior |

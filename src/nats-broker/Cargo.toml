@@ -27,6 +27,7 @@ protocol.workspace = true
 broker-core.workspace = true
 grpc-clients.workspace = true
 rate-limit.workspace = true
+rocksdb-engine.workspace = true
 metadata-struct.workspace = true
 common-base.workspace = true
 common-security.workspace = true

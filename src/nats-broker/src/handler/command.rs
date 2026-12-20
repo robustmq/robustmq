@@ -25,6 +25,8 @@ use network_server::common::connection_manager::ConnectionManager;
 use network_server::common::packet::ResponsePackage;
 use protocol::nats::packet::NatsPacket;
 use protocol::robust::RobustMQPacket;
+use rate_limit::nats::NatsRateLimiterManager;
+use rocksdb_engine::rocksdb::RocksDBEngine;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use storage_adapter::driver::StorageDriverManager;
@@ -39,6 +41,9 @@ pub struct NatsProcessContext {
     pub client_pool: Arc<ClientPool>,
     pub security_manager: Arc<SecurityManager>,
     pub delay_message_manager: Arc<DelayMessageManager>,
+    pub source_ip: String,
+    pub rate_limiter: Arc<NatsRateLimiterManager>,
+    pub rocksdb_engine_handler: Arc<RocksDBEngine>,
 }
 
 #[derive(Clone)]
@@ -50,9 +55,12 @@ pub struct NatsHandlerCommand {
     pub client_pool: Arc<ClientPool>,
     pub security_manager: Arc<SecurityManager>,
     pub delay_message_manager: Arc<DelayMessageManager>,
+    pub rate_limiter: Arc<NatsRateLimiterManager>,
+    pub rocksdb_engine_handler: Arc<RocksDBEngine>,
 }
 
 impl NatsHandlerCommand {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         connection_manager: Arc<ConnectionManager>,
         cache_manager: Arc<NatsCacheManager>,
@@ -61,7 +69,13 @@ impl NatsHandlerCommand {
         client_pool: Arc<ClientPool>,
         security_manager: Arc<SecurityManager>,
         delay_message_manager: Arc<DelayMessageManager>,
+        rocksdb_engine_handler: Arc<RocksDBEngine>,
     ) -> Self {
+        let rate_limiter = Arc::new(NatsRateLimiterManager::new(
+            common_config::broker::broker_config()
+                .nats_runtime
+                .publish_rate_limit,
+        ));
         NatsHandlerCommand {
             connection_manager,
             cache_manager,
@@ -70,6 +84,8 @@ impl NatsHandlerCommand {
             client_pool,
             security_manager,
             delay_message_manager,
+            rate_limiter,
+            rocksdb_engine_handler,
         }
     }
 }
@@ -79,7 +95,27 @@ impl Command for NatsHandlerCommand {
     async fn apply(
         &self,
         tcp_connection: &NetworkConnection,
-        _addr: &SocketAddr,
+        addr: &SocketAddr,
+        robust_packet: &RobustMQPacket,
+    ) -> Option<ResponsePackage> {
+        let tenant = self
+            .cache_manager
+            .get_connection(tcp_connection.connection_id)
+            .map(|c| c.tenant.clone())
+            .unwrap_or_else(|| metadata_struct::tenant::DEFAULT_TENANT.to_string());
+        crate::core::tenant::with_tenant(
+            tenant,
+            self.apply_inner(tcp_connection, addr, robust_packet),
+        )
+        .await
+    }
+}
+
+impl NatsHandlerCommand {
+    async fn apply_inner(
+        &self,
+        tcp_connection: &NetworkConnection,
+        addr: &SocketAddr,
         robust_packet: &RobustMQPacket,
     ) -> Option<ResponsePackage> {
         let packet = robust_packet.get_nats_packet()?;
@@ -98,6 +134,9 @@ impl Command for NatsHandlerCommand {
             client_pool: self.client_pool.clone(),
             security_manager: self.security_manager.clone(),
             delay_message_manager: self.delay_message_manager.clone(),
+            source_ip: addr.ip().to_string(),
+            rate_limiter: self.rate_limiter.clone(),
+            rocksdb_engine_handler: self.rocksdb_engine_handler.clone(),
         };
 
         // Helper: convert Result<(), NatsPacket> into Option<NatsPacket> with verbose.
@@ -186,6 +225,7 @@ impl Command for NatsHandlerCommand {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn create_command(
     connection_manager: Arc<ConnectionManager>,
     cache_manager: Arc<NatsCacheManager>,
@@ -194,6 +234,7 @@ pub fn create_command(
     client_pool: Arc<ClientPool>,
     security_manager: Arc<SecurityManager>,
     delay_message_manager: Arc<DelayMessageManager>,
+    rocksdb_engine_handler: Arc<RocksDBEngine>,
 ) -> Arc<Box<dyn Command + Send + Sync>> {
     Arc::new(Box::new(NatsHandlerCommand::new(
         connection_manager,
@@ -203,5 +244,6 @@ pub fn create_command(
         client_pool,
         security_manager,
         delay_message_manager,
+        rocksdb_engine_handler,
     )))
 }

@@ -208,6 +208,9 @@ pub struct StorageRecordProtocolDataMq9 {
     pub priority: String,
     pub header: Option<Bytes>,
     pub reply_to: Option<String>,
+    /// True when the payload was recognized as an A2A protocol message at ingress.
+    #[serde(default)]
+    pub is_a2a: bool,
 }
 
 /// AMQP's `AMQPProperties`, carried opaquely through storage so Basic.Deliver

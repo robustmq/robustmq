@@ -31,6 +31,7 @@ metadata-struct.workspace = true
 common-security.workspace = true
 common-base.workspace = true
 common-config.workspace = true
+common-metrics.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 storage-adapter.workspace = true

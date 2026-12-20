@@ -164,12 +164,9 @@ mod tests {
         assert_eq!(fp.follower_broker_epoch, 0, "broker epoch must be reset");
     }
 
-    // Cluster-level placeholder: reconcile catches up a broker that missed a
-    // LeaderAndIsr notification. Requires a live 3-broker cluster.
-    #[tokio::test]
-    #[ignore = "requires running broker+meta cluster (scripts/run-cluster.sh)"]
-    async fn reconcile_recovers_from_missed_notification() {
-        // TODO: deliberately drop one LeaderAndIsr broadcast,
-        // wait reconcile_interval_ms, verify broker catches up via reconcile loop.
-    }
+    // Cluster-level reconcile recovery (a broker that missed a LeaderAndIsr
+    // notification catches up via the reconcile loop) is covered end-to-end by
+    // `tests/tests/engine/isr.rs::three_replica_follower_rejoin` (robustmq-test),
+    // which needs a live 3-node cluster and is therefore not part of this
+    // in-process test target.
 }

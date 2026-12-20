@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_agent_search_vector_and_fts() {
+    async fn test_agent_search_text() {
         let client_pool = Arc::new(ClientPool::new(3));
         let addrs = get_placement_addr();
         let tenant = unique_id();
@@ -194,72 +194,94 @@ mod tests {
 
         register_agent(&client_pool, &addrs, &tenant, &card).await;
 
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-
-        let vector_reply = placement_search_mq9_agent(
-            &client_pool,
-            &addrs,
-            SearchAgentRequest {
-                tenant: tenant.clone(),
-                semantic: "process a payment and generate invoice".to_string(),
-                text: String::new(),
-                limit: 5,
-                offset: 0,
-            },
-        )
-        .await
-        .unwrap();
-        assert!(!vector_reply.items.is_empty());
-        assert_eq!(vector_reply.items[0].name, card.name);
-
-        let fts_reply = placement_search_mq9_agent(
+        // The search is served from the node's local replica, which can
+        // briefly lag the just-committed write; poll until it converges.
+        let mut reply = placement_search_mq9_agent(
             &client_pool,
             &addrs,
             SearchAgentRequest {
                 tenant: tenant.clone(),
                 text: "payment invoices".to_string(),
-                semantic: String::new(),
                 limit: 5,
                 offset: 0,
+                ..Default::default()
             },
         )
         .await
         .unwrap();
-        assert!(!fts_reply.items.is_empty());
-        assert_eq!(fts_reply.items[0].name, card.name);
+        for _ in 0..50 {
+            if !reply.items.is_empty() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            reply = placement_search_mq9_agent(
+                &client_pool,
+                &addrs,
+                SearchAgentRequest {
+                    tenant: tenant.clone(),
+                    text: "payment invoices".to_string(),
+                    limit: 5,
+                    offset: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        assert!(!reply.items.is_empty());
+        assert_eq!(reply.items[0].name, card.name);
+        assert_eq!(reply.items[0].description, card.description);
+
+        // A query with a token that matches nothing returns no results.
+        let missing = placement_search_mq9_agent(
+            &client_pool,
+            &addrs,
+            SearchAgentRequest {
+                tenant: tenant.clone(),
+                text: "payment-no-such-token-xyz".to_string(),
+                limit: 5,
+                offset: 0,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(missing.items.is_empty());
 
         delete_agent(&client_pool, &addrs, &tenant, &card.name).await;
 
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-
-        let vector_after = placement_search_mq9_agent(
-            &client_pool,
-            &addrs,
-            SearchAgentRequest {
-                tenant: tenant.clone(),
-                semantic: "process a payment and generate invoice".to_string(),
-                text: String::new(),
-                limit: 5,
-                offset: 0,
-            },
-        )
-        .await
-        .unwrap();
-        assert!(vector_after.items.is_empty());
-
-        let fts_after = placement_search_mq9_agent(
+        let mut after_delete = placement_search_mq9_agent(
             &client_pool,
             &addrs,
             SearchAgentRequest {
                 tenant: tenant.clone(),
                 text: "payment invoices".to_string(),
-                semantic: String::new(),
                 limit: 5,
                 offset: 0,
+                ..Default::default()
             },
         )
         .await
         .unwrap();
-        assert!(fts_after.items.is_empty());
+        for _ in 0..50 {
+            if after_delete.items.is_empty() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            after_delete = placement_search_mq9_agent(
+                &client_pool,
+                &addrs,
+                SearchAgentRequest {
+                    tenant: tenant.clone(),
+                    text: "payment invoices".to_string(),
+                    limit: 5,
+                    offset: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        assert!(after_delete.items.is_empty());
     }
 }

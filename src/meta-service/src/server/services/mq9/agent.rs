@@ -20,11 +20,9 @@ use crate::storage::mq9::agent::Mq9AgentStorage;
 use common_base::utils::serialize::encode_to_bytes;
 use metadata_struct::mq9::agent::MQ9Agent;
 use node_call::NodeCallManager;
-#[cfg(feature = "vector-search")]
-use protocol::meta::meta_service_mq9::AgentSearchItem;
 use protocol::meta::meta_service_mq9::{
-    CreateAgentReply, CreateAgentRequest, DeleteAgentReply, DeleteAgentRequest, ListAgentReply,
-    ListAgentRequest, SearchAgentReply, SearchAgentRequest,
+    AgentSearchItem, CreateAgentReply, CreateAgentRequest, DeleteAgentReply, DeleteAgentRequest,
+    ListAgentReply, ListAgentRequest, SearchAgentReply, SearchAgentRequest,
 };
 use rocksdb_engine::rocksdb::RocksDBEngine;
 use std::pin::Pin;
@@ -91,56 +89,275 @@ pub async fn delete_agent_by_req(
     Ok(DeleteAgentReply {})
 }
 
-#[cfg(feature = "vector-search")]
+const DEFAULT_SEARCH_LIMIT: u32 = 10;
+
 pub async fn search_agent_by_req(
+    rocksdb_engine_handler: &Arc<RocksDBEngine>,
     req: &SearchAgentRequest,
 ) -> Result<SearchAgentReply, MetaServiceError> {
-    let limit = if req.limit == 0 {
-        10
+    let storage = Mq9AgentStorage::new(rocksdb_engine_handler.clone());
+    let agents = if req.tenant.is_empty() {
+        storage.list()?
     } else {
-        req.limit as usize
-    };
-    let offset = req.offset as usize;
-    let tenant = if req.tenant.is_empty() {
-        None
-    } else {
-        Some(req.tenant.as_str())
+        storage.list_by_tenant(&req.tenant)?
     };
 
-    let results = if !req.semantic.is_empty() {
-        let vector = llm_engine::embedding::fastembed::embed(&req.semantic)
-            .await
-            .map_err(|e| MetaServiceError::CommonError(e.to_string()))?;
-        search_engine::agent::search_agents_by_vector(vector, limit, offset, tenant)
-            .await
-            .map_err(|e| MetaServiceError::CommonError(e.to_string()))?
-    } else if !req.text.is_empty() {
-        search_engine::agent::search_agents_by_text(&req.text, limit, offset, tenant)
-            .await
-            .map_err(|e| MetaServiceError::CommonError(e.to_string()))?
-    } else {
-        vec![]
-    };
-
-    let items = results
+    let agents: Vec<MQ9Agent> = agents
         .into_iter()
-        .map(|r| AgentSearchItem {
-            agent_id: r.agent_id,
-            name: r.name,
-            description: r.description,
-            agent_info: r.agent_info,
-        })
+        .filter(|a| agent_matches_structured(a, &req.skills, &req.tags))
         .collect();
-
+    let items = filter_and_paginate_agents(agents, &req.text, req.limit, req.offset);
     Ok(SearchAgentReply { items })
 }
 
-#[cfg(not(feature = "vector-search"))]
-pub async fn search_agent_by_req(
-    _req: &SearchAgentRequest,
-) -> Result<SearchAgentReply, MetaServiceError> {
-    Err(MetaServiceError::CommonError(
-        "agent search is not enabled in this build (missing the 'vector-search' feature)"
-            .to_string(),
-    ))
+fn filter_and_paginate_agents(
+    agents: Vec<MQ9Agent>,
+    query: &str,
+    limit: u32,
+    offset: u32,
+) -> Vec<AgentSearchItem> {
+    let limit = if limit == 0 {
+        DEFAULT_SEARCH_LIMIT
+    } else {
+        limit
+    } as usize;
+    agents
+        .iter()
+        .filter(|agent| agent_matches_query(agent, query))
+        .skip(offset as usize)
+        .take(limit)
+        .map(agent_to_search_item)
+        .collect()
+}
+
+fn agent_matches_query(agent: &MQ9Agent, query: &str) -> bool {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(|token| token.to_lowercase())
+        .collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    let haystack = agent_search_text(agent);
+    tokens.iter().all(|token| haystack.contains(token))
+}
+
+/// Structured AgentCard filter: every non-empty dimension must match.
+/// `skills` matches any `skills[].id`, `tags` matches any `skills[].tags[]`
+/// (both case-insensitive).
+fn agent_matches_structured(agent: &MQ9Agent, skills: &[String], tags: &[String]) -> bool {
+    if skills.is_empty() && tags.is_empty() {
+        return true;
+    }
+    let card: serde_json::Value = match serde_json::from_str(&agent.agent_info) {
+        Ok(card) => card,
+        Err(_) => return false,
+    };
+    let card_skills = card
+        .get("skills")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let skill_ids: Vec<String> = card_skills
+        .iter()
+        .filter_map(|s| s.get("id").and_then(|v| v.as_str()))
+        .map(str::to_lowercase)
+        .collect();
+    let skill_tags: Vec<String> = card_skills
+        .iter()
+        .filter_map(|s| s.get("tags").and_then(|v| v.as_array()))
+        .flatten()
+        .filter_map(|t| t.as_str())
+        .map(str::to_lowercase)
+        .collect();
+    let any_in = |wanted: &[String], have: &[String]| {
+        wanted.iter().any(|w| have.contains(&w.to_lowercase()))
+    };
+    (skills.is_empty() || any_in(skills, &skill_ids))
+        && (tags.is_empty() || any_in(tags, &skill_tags))
+}
+
+/// Lowercased text assembled from the agent name and every string value in
+/// its AgentCard JSON (description, skills, tags, ...). JSON keys are not
+/// included so field names cannot produce false matches.
+fn agent_search_text(agent: &MQ9Agent) -> String {
+    let mut parts = vec![agent.name.clone()];
+    match serde_json::from_str::<serde_json::Value>(&agent.agent_info) {
+        Ok(card) => collect_json_strings(&card, &mut parts),
+        Err(_) => parts.push(agent.agent_info.clone()),
+    }
+    parts.join(" ").to_lowercase()
+}
+
+fn collect_json_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_json_strings(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for v in map.values() {
+                collect_json_strings(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn agent_to_search_item(agent: &MQ9Agent) -> AgentSearchItem {
+    AgentSearchItem {
+        agent_id: format!("{}\x00{}", agent.tenant, agent.name),
+        name: agent.name.clone(),
+        description: agent_description(agent),
+        agent_info: agent.agent_info.clone(),
+    }
+}
+
+fn agent_description(agent: &MQ9Agent) -> String {
+    serde_json::from_str::<serde_json::Value>(&agent.agent_info)
+        .ok()
+        .and_then(|card| {
+            card.get("description")
+                .and_then(|d| d.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(tenant: &str, name: &str, description: &str) -> MQ9Agent {
+        let card = serde_json::json!({
+            "name": name,
+            "description": description,
+            "skills": [{
+                "id": "payment",
+                "name": "Payment",
+                "description": "Process payments and generate invoices",
+                "tags": ["payment", "invoice"]
+            }]
+        });
+        MQ9Agent {
+            tenant: tenant.to_string(),
+            name: name.to_string(),
+            agent_info: card.to_string(),
+            create_time: 0,
+        }
+    }
+
+    #[test]
+    fn agent_matches_query_empty_query_matches_everything() {
+        let a = agent("t1", "agent.translator", "Translates text");
+        assert!(agent_matches_query(&a, ""));
+        assert!(agent_matches_query(&a, "   "));
+    }
+
+    #[test]
+    fn agent_matches_query_is_case_insensitive() {
+        let a = agent("t1", "PaymentAgent", "Payment processing");
+        assert!(agent_matches_query(&a, "paymentagent"));
+        assert!(agent_matches_query(&a, "PAYMENT"));
+    }
+
+    #[test]
+    fn agent_matches_query_requires_all_tokens() {
+        let a = agent("t1", "payment-agent", "Payment processing, invoices");
+        assert!(agent_matches_query(&a, "payment invoice"));
+        assert!(!agent_matches_query(&a, "payment quantum"));
+    }
+
+    #[test]
+    fn agent_matches_query_searches_skill_fields() {
+        let a = agent("t1", "agent.translator", "Translates text");
+        assert!(agent_matches_query(&a, "payment invoice"));
+    }
+
+    #[test]
+    fn agent_matches_query_ignores_json_keys() {
+        let a = agent("t1", "agent.translator", "Translates text");
+        assert!(!agent_matches_query(&a, "description"));
+    }
+
+    #[test]
+    fn filter_and_paginate_applies_limit_and_offset() {
+        let agents = vec![
+            agent("t1", "a1", "alpha"),
+            agent("t1", "a2", "alpha"),
+            agent("t1", "a3", "alpha"),
+        ];
+        let items = filter_and_paginate_agents(agents.clone(), "alpha", 2, 1);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "a2");
+        assert_eq!(items[1].name, "a3");
+
+        // limit 0 falls back to the default limit (10)
+        let items = filter_and_paginate_agents(agents, "alpha", 0, 0);
+        assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn agent_matches_structured_filters_by_skill_id_and_tag() {
+        let a = agent("t", "pay", "billing agent");
+        // Fixture skill: id "payment" — see agent() helper.
+        assert!(agent_matches_structured(&a, &[], &[]));
+        assert!(agent_matches_structured(&a, &["PAYMENT".to_string()], &[]));
+        assert!(!agent_matches_structured(&a, &["search".to_string()], &[]));
+        let card_tags: Vec<String> = serde_json::from_str::<serde_json::Value>(&a.agent_info)
+            .unwrap()["skills"][0]["tags"]
+            .as_array()
+            .map(|t| {
+                t.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(tag) = card_tags.first() {
+            assert!(agent_matches_structured(&a, &[], std::slice::from_ref(tag)));
+            assert!(agent_matches_structured(
+                &a,
+                &["payment".to_string()],
+                std::slice::from_ref(tag)
+            ));
+        }
+        assert!(!agent_matches_structured(
+            &a,
+            &[],
+            &["no-such-tag".to_string()]
+        ));
+        let broken = MQ9Agent {
+            agent_info: "not json".to_string(),
+            ..a
+        };
+        assert!(!agent_matches_structured(
+            &broken,
+            &["payment".to_string()],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn agent_to_search_item_maps_fields() {
+        let a = agent("tenant-a", "agent.translator", "Translates text");
+        let item = agent_to_search_item(&a);
+        assert_eq!(item.agent_id, "tenant-a\x00agent.translator");
+        assert_eq!(item.name, "agent.translator");
+        assert_eq!(item.description, "Translates text");
+        assert_eq!(item.agent_info, a.agent_info);
+    }
+
+    #[test]
+    fn agent_description_handles_invalid_json() {
+        let a = MQ9Agent {
+            tenant: "t1".to_string(),
+            name: "a".to_string(),
+            agent_info: "not json".to_string(),
+            create_time: 0,
+        };
+        assert_eq!(agent_description(&a), "");
+        assert!(agent_matches_query(&a, "not json"));
+    }
 }

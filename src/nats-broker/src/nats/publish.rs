@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use crate::core::audit::{
+    record_audit, AuditIdentity, AUDIT_ALLOWED, AUDIT_DENIED, AUDIT_RATE_LIMITED,
+};
 use crate::core::error::{NatsBrokerError, NatsProtocolError};
 use crate::core::subject::{is_inbox_subject, try_get_or_init_subject};
 use crate::core::tenant::get_tenant;
@@ -38,13 +41,65 @@ pub async fn process_pub(
 ) -> Result<Option<NatsPacket>, NatsPacket> {
     let connection = ctx.cache_manager.get_connection(ctx.connect_id);
 
-    if broker_config().nats_runtime.auth_required {
-        let is_login = connection.as_ref().map(|c| c.is_login).unwrap_or(false);
-        if !is_login {
+    // A publish requires a resolved CONNECT state: without it there is no
+    // identity to evaluate ACLs / tenant scoping against, so fail closed.
+    let conn = match connection.as_ref() {
+        Some(conn) => conn,
+        None => {
             return Err(NatsPacket::Err(
                 NatsProtocolError::AuthorizationViolation.message(),
             ));
         }
+    };
+
+    if broker_config().nats_runtime.auth_required && !conn.is_login {
+        return Err(NatsPacket::Err(
+            NatsProtocolError::AuthorizationViolation.message(),
+        ));
+    }
+
+    let user = conn.login_user.clone().unwrap_or_default();
+    let identity = AuditIdentity {
+        tenant: &conn.tenant,
+        user: &user,
+        client_name: &conn.client_name,
+        source_ip: &conn.source_ip_addr,
+        connect_id: ctx.connect_id,
+    };
+    let is_mq9 = Mq9Command::is_mq9_subject(subject);
+    if crate::core::security::is_publish_denied(
+        &ctx.security_manager,
+        &conn.tenant,
+        &user,
+        &conn.client_name,
+        &conn.source_ip_addr,
+        subject,
+    ) {
+        record_audit(
+            &ctx.rocksdb_engine_handler,
+            &identity,
+            "PUBLISH",
+            subject,
+            AUDIT_DENIED,
+            "acl deny",
+        );
+        return Err(NatsPacket::Err(
+            NatsProtocolError::AuthorizationViolation.message(),
+        ));
+    }
+
+    if !ctx.rate_limiter.check_publish(ctx.connect_id) {
+        record_audit(
+            &ctx.rocksdb_engine_handler,
+            &identity,
+            "PUBLISH",
+            subject,
+            AUDIT_RATE_LIMITED,
+            "publish rate limit exceeded",
+        );
+        return Err(NatsPacket::Err(
+            "Slow consumer: publish rate limit exceeded".to_string(),
+        ));
     }
 
     if is_inbox_subject(subject) {
@@ -52,7 +107,17 @@ pub async fn process_pub(
         //return;
     }
 
-    if Mq9Command::is_mq9_subject(subject) {
+    if is_mq9 {
+        // Audit every mq9 command (action + target), never the payload.
+        let (action, resource) = mq9_audit_target(subject);
+        record_audit(
+            &ctx.rocksdb_engine_handler,
+            &identity,
+            &action,
+            &resource,
+            AUDIT_ALLOWED,
+            "",
+        );
         // mq9 commands send their own replies; return as server-initiated packet
         let pkt = mq9_command(ctx, subject, reply_to, headers, payload).await;
         return Ok(pkt);
@@ -99,4 +164,41 @@ async fn process_pub0(
         }));
     let _offset = message.write(&tenant, subject, vec![record]).await?;
     Ok(())
+}
+
+/// Map an mq9 subject to an audit `(action, resource)` pair.
+fn mq9_audit_target(subject: &str) -> (String, String) {
+    match Mq9Command::parse(subject) {
+        Some(Mq9Command::MailboxCreate) => ("MAILBOX.CREATE".to_string(), String::new()),
+        Some(Mq9Command::MsgSend { mail_address }) => ("MSG.SEND".to_string(), mail_address),
+        Some(Mq9Command::MsgFetch { mail_address }) => ("MSG.FETCH".to_string(), mail_address),
+        Some(Mq9Command::MsgAck { mail_address }) => ("MSG.ACK".to_string(), mail_address),
+        Some(Mq9Command::MsgQuery { mail_address }) => ("MSG.QUERY".to_string(), mail_address),
+        Some(Mq9Command::MsgDelete { mail_address, .. }) => {
+            ("MSG.DELETE".to_string(), mail_address)
+        }
+        Some(Mq9Command::AgentRegister) => ("AGENT.REGISTER".to_string(), String::new()),
+        Some(Mq9Command::AgentUnregister) => ("AGENT.UNREGISTER".to_string(), String::new()),
+        Some(Mq9Command::AgentReport) => ("AGENT.REPORT".to_string(), String::new()),
+        Some(Mq9Command::AgentDiscover) => ("AGENT.DISCOVER".to_string(), String::new()),
+        None => ("UNKNOWN".to_string(), subject.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::mq9_audit_target;
+
+    #[test]
+    fn mq9_audit_target_maps_subjects() {
+        assert_eq!(
+            mq9_audit_target("$mq9.AI.MSG.SEND.box1"),
+            ("MSG.SEND".to_string(), "box1".to_string())
+        );
+        assert_eq!(
+            mq9_audit_target("$mq9.AI.MAILBOX.CREATE"),
+            ("MAILBOX.CREATE".to_string(), String::new())
+        );
+        assert_eq!(mq9_audit_target("$mq9.AI.BOGUS").0, "UNKNOWN");
+    }
 }

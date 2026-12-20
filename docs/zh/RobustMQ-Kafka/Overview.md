@@ -28,7 +28,7 @@ RobustMQ Kafka 最核心的设计取向是 **"一份数据、多协议视图"**:
 | ACL / 配额 | 🟡 | 可增删查,但**不参与鉴权与限流强制** |
 | 委托令牌 | ✅ | 元数据管理(令牌本身不参与认证) |
 | Metadata / DescribeCluster | ✅ | 集群拓扑、broker、topic / partition 信息 |
-| Fetch 压缩 | 🟡 | 消费侧固定返回**未压缩**记录 |
+| Fetch 压缩 | ✅ | 按 topic 的 `compression.type` 重新编码(默认未压缩) |
 | 事务 | ❌ | 不通告、不支持(见下方原因) |
 | Share Group(KIP-932) | ❌ | 不支持 |
 

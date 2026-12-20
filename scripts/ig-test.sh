@@ -89,13 +89,6 @@ trap cleanup EXIT
 
 # Start broker if needed
 if [ "$START_BROKER" == "true" ]; then
-    # MQ9 owns the optional agent-search integration tests. Keep the core
-    # protocol-agnostic suite on the default broker build so it does not
-    # require downloading a large embedding model.
-    if [[ "$SUITE" == "mq9" ]]; then
-        export BROKER_FEATURES="vector-search"
-    fi
-
     echo "Checking if required ports are available..."
     echo "=========================================="
 

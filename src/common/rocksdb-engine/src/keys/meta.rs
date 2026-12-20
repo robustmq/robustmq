@@ -420,6 +420,22 @@ pub fn storage_key_mq9_agent_prefix() -> String {
     format!("{}mq9/agent/", PREFIX_META)
 }
 
+// MQ9: forward rules.
+#[inline]
+pub fn storage_key_mq9_forward_rule(tenant: &str, rule_name: &str) -> String {
+    format!("{}mq9/forward_rule/{}/{}", PREFIX_META, tenant, rule_name)
+}
+
+#[inline]
+pub fn storage_key_mq9_forward_rule_tenant_prefix(tenant: &str) -> String {
+    format!("{}mq9/forward_rule/{}/", PREFIX_META, tenant)
+}
+
+#[inline]
+pub fn storage_key_mq9_forward_rule_prefix() -> String {
+    format!("{}mq9/forward_rule/", PREFIX_META)
+}
+
 // Cluster: topic-deletion tombstones.
 #[inline]
 pub fn storage_key_cluster_delete_topic(topic_id: &str) -> String {

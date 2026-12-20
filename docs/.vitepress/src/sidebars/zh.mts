@@ -78,6 +78,14 @@ const items = [
             { text: "多租户", link: "/zh/RobustMQ-MQTT/MultiTenant" },
             { text: "MQTT 系统架构", link: "/zh/RobustMQ-MQTT/SystemArchitecture" },
             {
+                text: "协议教程",
+                collapsed: true,
+                items: [
+                    { text: "MQTT 3.1.1 协议教程", link: "/zh/RobustMQ-MQTT/MQTT311Protocol" },
+                    { text: "MQTT 5.0 协议教程", link: "/zh/RobustMQ-MQTT/MQTT5Protocol" },
+                ],
+            },
+            {
                 text: "核心功能",
                 collapsed: true,
                 items: [
@@ -352,6 +360,7 @@ const items = [
     items: [
       { text: "Bench CLI 使用文档", link: "/zh/Bench/Bench-CLI" },
       { text: "MQTT Bench 使用文档", link: "/zh/Bench/MQTT-Bench" },
+      { text: "MQTT 长稳测试", link: "/zh/Bench/MQTT-Soak" },
       { text: "Meta Bench 使用文档", link: "/zh/Bench/Meta-Bench" },
       { text: "压测报告", link: "/zh/Bench/Bench-Report" },
     ],
@@ -377,7 +386,8 @@ const items = [
         text: "可观测性",
         collapsed: true,
         items: [
-          { text: "Prometheus 接入", link: "/zh/Observability/Prometheus接入" },
+          { text: "跨协议全链路指标", link: "/zh/Observability/CrossProtocol" },
+{ text: "Prometheus 接入", link: "/zh/Observability/Prometheus接入" },
           { text: "基础设施指标", link: "/zh/Observability/基础设施指标" },
           { text: "MQTT 专用指标", link: "/zh/Observability/MQTT专用指标" },
           { text: "Grafana 配置指南", link: "/zh/Observability/Grafana配置指南" },

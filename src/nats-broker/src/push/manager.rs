@@ -54,6 +54,9 @@ pub struct NatsSubscribeManager {
     pub nats_core_queue_push_thread: DashMap<String, Arc<QueuePushThreadInfo>>,
 
     pub not_push_client: DashMap<u64, u64>,
+    /// Remaining delivery budget for subscriptions with `UNSUB <sid> <max_msgs>`,
+    /// keyed by `subscribe_key(connect_id, sid)`.
+    unsub_max_msgs: DashMap<String, u32>,
     parse_sender: Arc<RwLock<Option<Sender<ParseSubscribeData>>>>,
 }
 
@@ -65,6 +68,7 @@ impl NatsSubscribeManager {
             nats_core_queue_push: DashMap::with_capacity(16),
             nats_core_queue_push_thread: DashMap::with_capacity(16),
             not_push_client: DashMap::with_capacity(32),
+            unsub_max_msgs: DashMap::with_capacity(64),
             parse_sender: Arc::new(RwLock::new(None)),
         }
     }
@@ -91,7 +95,44 @@ impl NatsSubscribeManager {
     }
 
     pub fn remove_subscribe(&self, connect_id: u64, sid: &str) {
-        self.subscribe_list.remove(&subscribe_key(connect_id, sid));
+        let key = subscribe_key(connect_id, sid);
+        self.subscribe_list.remove(&key);
+        self.unsub_max_msgs.remove(&key);
+    }
+
+    /// Register `UNSUB <sid> <max_msgs>`: keep the subscription alive until
+    /// `max_msgs` more messages have been delivered to it.
+    pub fn set_unsub_max_msgs(&self, connect_id: u64, sid: &str, max_msgs: u32) {
+        self.unsub_max_msgs
+            .insert(subscribe_key(connect_id, sid), max_msgs);
+    }
+
+    pub fn get_unsub_max_msgs(&self, connect_id: u64, sid: &str) -> Option<u32> {
+        self.unsub_max_msgs
+            .get(&subscribe_key(connect_id, sid))
+            .map(|e| *e.value())
+    }
+
+    /// Record one delivered message for a subscription. Returns `true` when
+    /// the configured `max_msgs` budget has been reached and the caller should
+    /// remove the subscription.
+    pub fn record_delivered(&self, connect_id: u64, sid: &str) -> bool {
+        let key = subscribe_key(connect_id, sid);
+        let reached = {
+            let Some(mut remaining) = self.unsub_max_msgs.get_mut(&key) else {
+                return false;
+            };
+            if *remaining <= 1 {
+                true
+            } else {
+                *remaining -= 1;
+                false
+            }
+        };
+        if reached {
+            self.unsub_max_msgs.remove(&key);
+        }
+        reached
     }
 
     pub fn get_subscribe(&self, connect_id: u64, sid: &str) -> Option<NatsSubscribe> {
@@ -136,6 +177,8 @@ impl NatsSubscribeManager {
         // remove subscribe
         self.subscribe_list
             .retain(|_, s| s.connect_id != connect_id);
+        let prefix = format!("{}#", connect_id);
+        self.unsub_max_msgs.retain(|k, _| !k.starts_with(&prefix));
 
         // remove nats core fanout
         self.nats_core_fanout_push.remove_by_connect_id(connect_id);
@@ -288,5 +331,32 @@ mod tests {
         assert!(mgr.allow_push_client(1));
         mgr.add_not_push_client(1);
         assert!(!mgr.allow_push_client(1));
+    }
+
+    #[test]
+    fn test_unsub_max_msgs_counts_down_and_clears() {
+        let mgr = NatsSubscribeManager::new();
+        // No limit registered: deliveries never trigger auto-unsubscribe.
+        assert!(!mgr.record_delivered(1, "s1"));
+
+        mgr.set_unsub_max_msgs(1, "s1", 3);
+        assert_eq!(mgr.get_unsub_max_msgs(1, "s1"), Some(3));
+        assert!(!mgr.record_delivered(1, "s1"));
+        assert!(!mgr.record_delivered(1, "s1"));
+        assert!(mgr.record_delivered(1, "s1"));
+        // Limit cleared once reached.
+        assert!(!mgr.record_delivered(1, "s1"));
+
+        // Removing the subscription clears its limit as well.
+        mgr.set_unsub_max_msgs(2, "s2", 5);
+        mgr.remove_subscribe(2, "s2");
+        assert_eq!(mgr.get_unsub_max_msgs(2, "s2"), None);
+
+        // Connection-level cleanup drops only that connection's limits.
+        mgr.set_unsub_max_msgs(3, "a", 2);
+        mgr.set_unsub_max_msgs(4, "b", 2);
+        mgr.remove_fanout_by_connection(3);
+        assert_eq!(mgr.get_unsub_max_msgs(3, "a"), None);
+        assert_eq!(mgr.get_unsub_max_msgs(4, "b"), Some(2));
     }
 }

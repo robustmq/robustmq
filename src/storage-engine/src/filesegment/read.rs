@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use super::delete::is_offset_deleted;
 use super::file::SegmentFile;
 use super::SegmentIdentity;
 use crate::{
@@ -29,6 +30,29 @@ use rocksdb_engine::rocksdb::RocksDBEngine;
 use std::{collections::HashMap, sync::Arc};
 
 pub async fn segment_read_by_offset(
+    rocksdb_engine_handler: &Arc<RocksDBEngine>,
+    segment_file: &mut SegmentFile,
+    segment_iden: &SegmentIdentity,
+    offset: u64,
+    max_size: u64,
+    max_record: u64,
+) -> Result<Vec<ReadData>, StorageEngineError> {
+    let res = segment_read_by_offset_raw(
+        rocksdb_engine_handler,
+        segment_file,
+        segment_iden,
+        offset,
+        max_size,
+        max_record,
+    )
+    .await?;
+    filter_deleted(rocksdb_engine_handler, segment_iden, res)
+}
+
+/// Raw read used by replication (`ReplicaLog::read_from`): keeps tombstoned
+/// records so followers still receive them and their offsets stay contiguous.
+/// Consumer-facing reads must use [`segment_read_by_offset`].
+pub async fn segment_read_by_offset_raw(
     rocksdb_engine_handler: &Arc<RocksDBEngine>,
     segment_file: &mut SegmentFile,
     segment_iden: &SegmentIdentity,
@@ -54,6 +78,24 @@ pub async fn segment_read_by_offset(
     Ok(res)
 }
 
+fn filter_deleted(
+    rocksdb_engine_handler: &Arc<RocksDBEngine>,
+    segment_iden: &SegmentIdentity,
+    records: Vec<ReadData>,
+) -> Result<Vec<ReadData>, StorageEngineError> {
+    let mut out = Vec::with_capacity(records.len());
+    for r in records {
+        if !is_offset_deleted(
+            rocksdb_engine_handler,
+            segment_iden,
+            r.record.metadata.offset,
+        )? {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
 pub async fn segment_read_by_key(
     cache_manager: &Arc<StorageCacheManager>,
     rocksdb_engine_handler: &Arc<RocksDBEngine>,
@@ -66,11 +108,21 @@ pub async fn segment_read_by_key(
         let segment_iden = SegmentIdentity::new(shard_name, index.segment);
         let mut segment_file = open_segment_write(cache_manager, &segment_iden).await?;
         let res = segment_file.read_by_positions(vec![index.position]).await?;
-        let res: Vec<ReadData> = res
-            .into_iter()
-            .filter(|r| !is_record_expired(&r.record.metadata))
-            .collect();
-        return Ok(res);
+        let mut out = Vec::with_capacity(res.len());
+        for r in res {
+            if is_record_expired(&r.record.metadata) {
+                continue;
+            }
+            if is_offset_deleted(
+                rocksdb_engine_handler,
+                &segment_iden,
+                r.record.metadata.offset,
+            )? {
+                continue;
+            }
+            out.push(r);
+        }
+        return Ok(out);
     }
     Ok(Vec::new())
 }
@@ -106,11 +158,19 @@ pub async fn segment_read_by_tag(
         let segment_iden = SegmentIdentity::new(shard_name, segment_no);
         let mut segment_file = open_segment_write(cache_manager, &segment_iden).await?;
         let data_list = segment_file.read_by_positions(positions).await?;
-        all_results.extend(
-            data_list
-                .into_iter()
-                .filter(|r| !is_record_expired(&r.record.metadata)),
-        );
+        for r in data_list {
+            if is_record_expired(&r.record.metadata) {
+                continue;
+            }
+            if is_offset_deleted(
+                rocksdb_engine_handler,
+                &segment_iden,
+                r.record.metadata.offset,
+            )? {
+                continue;
+            }
+            all_results.push(r);
+        }
     }
 
     Ok(all_results)

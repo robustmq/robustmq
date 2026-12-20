@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use crate::core::constants::{ALL_OPERATIONS_AUTHORIZED, ENDPOINT_TYPE_BROKERS};
 use crate::core::consumer_group_meta::topic_uuid;
-use crate::core::coordinator_locator::{coordinator_node_id, split_host_port};
+use crate::core::coordinator_locator::{coordinator_node_id, kafka_node_endpoint};
 use crate::handler::tenant::get_tenant;
 use broker_core::cache::NodeCacheManager;
 use common_config::broker::broker_config;
@@ -173,7 +173,7 @@ fn build_brokers_from_cache(cache: &Arc<NodeCacheManager>) -> Vec<MetadataRespon
         .node_list()
         .into_iter()
         .filter_map(|node| {
-            let (host, port) = split_host_port(&node.extend.kafka.tcp_addr)?;
+            let (host, port) = kafka_node_endpoint(&node)?;
             Some(
                 MetadataResponseBroker::default()
                     .with_node_id((node.node_id as i32).into())
@@ -189,7 +189,7 @@ fn build_cluster_brokers_from_cache(cache: &Arc<NodeCacheManager>) -> Vec<Descri
         .node_list()
         .into_iter()
         .filter_map(|node| {
-            let (host, port) = split_host_port(&node.extend.kafka.tcp_addr)?;
+            let (host, port) = kafka_node_endpoint(&node)?;
             Some(
                 DescribeClusterBroker::default()
                     .with_broker_id((node.node_id as i32).into())

@@ -28,13 +28,14 @@
 - **配置管理**:`DescribeConfigs` / `AlterConfigs` / `IncrementalAlterConfigs`。
 - **认证**:SASL/SCRAM(SCRAM-SHA-256 / SCRAM-SHA-512),SCRAM 用户凭据可通过 `kafka-configs.sh` 管理。
 - **元数据**:`Metadata` / `DescribeCluster` / `DescribeTopicPartitions`。
+- **DescribeProducers**:已通告并返回每个分区空的 active producer 列表(不跟踪事务 producer 状态)。
 
 ## 部分支持 🟡
 
-### Fetch 不回压缩、无增量 session
+### 无增量 session、无 read_committed
 
-- 消费侧固定返回**未压缩**记录;`partition_leader_epoch` 恒为 `0`;不支持增量 fetch session;不支持 `read_committed` 隔离级别。
-- **根因**:存储保存的是协议中立的已解码记录,而非 Kafka 原样压缩批次,因此无法做 zero-copy 与压缩透传,`Fetch` 时需重新组装 `RecordBatch`;没有事务也就没有 `read_committed`。
+- 消费侧 `Fetch` 按 topic 的 `compression.type` 重新编码返回批次(未配置或为 `producer` 时返回未压缩记录);`partition_leader_epoch` 恒为 `0`;不支持增量 fetch session;不支持 `read_committed` 隔离级别。
+- **根因**:存储保存的是协议中立的已解码记录,而非 Kafka 原样压缩批次,因此无法做 zero-copy 与压缩透传;没有事务也就没有 `read_committed`。
 
 ### 配置可存不强制
 
@@ -80,7 +81,6 @@
 | `ElectLeaders` | leader 选举由存储层 + Raft 自动完成 |
 | `AlterPartitionReassignments` / `ListPartitionReassignments` | 副本分配自动管理,不支持手动重分配 |
 | `UpdateFeatures` | 不提供 broker feature flag 更新 |
-| `DescribeProducers` | 不通告 |
 
 - **根因**:副本放置、leader 选举、日志目录都由存储引擎与 Raft 元数据层自动决策;暴露这些手动运维接口与 RobustMQ 的自治模型相冲突。
 

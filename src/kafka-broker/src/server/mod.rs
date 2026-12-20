@@ -38,31 +38,66 @@ pub struct KafkaServerParams {
 
 pub struct KafkaServer {
     tcp_server: TcpServer,
+    /// Extra listeners bound to a specific tenant (Advertiser): (server, port).
+    advertiser_servers: Vec<(TcpServer, u32)>,
 }
 
 impl KafkaServer {
     pub fn new(params: KafkaServerParams) -> Self {
         let server_context = ServerContext {
             connection_manager: params.connection_manager.clone(),
-            client_pool: params.client_pool,
+            client_pool: params.client_pool.clone(),
             network_type: NetworkConnectionType::Tcp,
-            stop_sx: params.stop_sx,
-            broker_cache: params.broker_cache,
-            request_channel: params.request_channel,
-            global_limit_manager: params.global_limit_manager,
-            task_supervisor: params.task_supervisor,
+            stop_sx: params.stop_sx.clone(),
+            broker_cache: params.broker_cache.clone(),
+            request_channel: params.request_channel.clone(),
+            global_limit_manager: params.global_limit_manager.clone(),
+            task_supervisor: params.task_supervisor.clone(),
         };
 
-        let tcp_server = TcpServer::new(RobustMQProtocol::KAFKA, server_context);
+        let tcp_server = TcpServer::new(RobustMQProtocol::KAFKA, server_context.clone());
 
-        KafkaServer { tcp_server }
+        let mut advertiser_servers = Vec::new();
+        let mut used_ports = std::collections::HashSet::new();
+        for item in &common_config::broker::broker_config()
+            .kafka_runtime
+            .advertiser
+        {
+            if item.tenant.is_empty() || item.tcp_port == 0 {
+                continue;
+            }
+            if !used_ports.insert(item.tcp_port) {
+                tracing::warn!(
+                    "Skip Kafka advertiser listener for tenant [{}] on duplicated port {}",
+                    item.tenant,
+                    item.tcp_port
+                );
+                continue;
+            }
+            advertiser_servers.push((
+                TcpServer::new(RobustMQProtocol::KAFKA, server_context.clone()),
+                item.tcp_port,
+            ));
+        }
+
+        KafkaServer {
+            tcp_server,
+            advertiser_servers,
+        }
     }
 
     pub async fn start(&self, port: u32) -> ResultCommonError {
-        self.tcp_server.start(false, port).await
+        self.tcp_server.start(false, port).await?;
+        for (server, advertiser_port) in &self.advertiser_servers {
+            server.start(false, *advertiser_port).await?;
+        }
+        Ok(())
     }
 
     pub async fn stop(&self) {
         self.tcp_server.stop().await;
+        for (server, _) in &self.advertiser_servers {
+            server.stop().await;
+        }
     }
 }

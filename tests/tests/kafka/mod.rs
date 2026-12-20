@@ -13,5 +13,7 @@
 // limitations under the License.
 
 pub mod common;
+pub mod cross_protocol_load_test;
+pub mod cross_protocol_test;
 pub mod metadata;
 pub mod topic;

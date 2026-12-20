@@ -177,7 +177,7 @@ async fn query_by_since(
 }
 
 fn to_msg_item(record: metadata_struct::storage::record::StorageRecord) -> MsgItem {
-    let (priority, header) = record
+    let (priority, header, reply_to, is_a2a) = record
         .protocol_data
         .as_ref()
         .and_then(|pd| pd.mq9.as_ref())
@@ -185,6 +185,8 @@ fn to_msg_item(record: metadata_struct::storage::record::StorageRecord) -> MsgIt
             (
                 mq9.priority.clone(),
                 mq9.header.as_ref().map(|h| h.to_vec()),
+                mq9.reply_to.clone(),
+                mq9.is_a2a,
             )
         })
         .unwrap_or_default();
@@ -195,5 +197,7 @@ fn to_msg_item(record: metadata_struct::storage::record::StorageRecord) -> MsgIt
         priority,
         header,
         create_time: record.metadata.create_t,
+        reply_to,
+        is_a2a,
     }
 }

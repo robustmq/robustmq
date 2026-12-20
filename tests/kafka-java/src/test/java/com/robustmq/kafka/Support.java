@@ -22,6 +22,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 import org.apache.kafka.clients.admin.Admin;
@@ -122,7 +123,14 @@ final class Support {
      * arrive or the deadline passes. Used to verify produced content round-trips.
      */
     static List<ConsumerRecord<byte[], byte[]>> consumeAllFromBeginning(String topic, int expected) {
-        try (KafkaConsumer<byte[], byte[]> consumer = newConsumer(null)) {
+        return consumeAllFromBeginning(bootstrapServers(), topic, expected);
+    }
+
+    /** Same as above, against an explicit bootstrap server list (e.g. an Advertiser port). */
+    static List<ConsumerRecord<byte[], byte[]>> consumeAllFromBeginning(
+            String bootstrap, String topic, int expected) {
+        try (KafkaConsumer<byte[], byte[]> consumer = newConsumer(null,
+                Map.of(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap))) {
             List<TopicPartition> tps = new ArrayList<>();
             for (PartitionInfo pi : consumer.partitionsFor(topic)) {
                 tps.add(new TopicPartition(topic, pi.partition()));

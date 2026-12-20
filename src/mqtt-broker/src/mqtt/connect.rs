@@ -79,11 +79,17 @@ impl MqttService {
         };
 
         // decode tenant
+        let listen_port = self
+            .connection_manager
+            .get_connect(context.connect_id)
+            .map(|c| c.listen_port)
+            .unwrap_or(0);
         let tenant = match get_tenant_info(
             &self.cache_manager,
             &client_id,
             &context.connect_properties,
             &context.login,
+            listen_port,
         ) {
             Ok(tenant) => tenant,
             Err(e) => {
@@ -326,6 +332,9 @@ async fn take_over_existing_connection(
 
     connection_manager.close_connect(previous_connect_id).await;
     cache_manager.remove_connection(previous_connect_id);
+    cache_manager
+        .pkid_manager
+        .clear_publish_to_client_ack_waiters(client_id);
 }
 
 async fn check_connection_limit(

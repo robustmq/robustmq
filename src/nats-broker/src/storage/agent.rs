@@ -73,36 +73,22 @@ impl Mq9AgentStorage {
         Ok(agents)
     }
 
-    pub async fn search_by_text(
+    pub async fn search(
         &self,
         tenant: &str,
         text: &str,
+        skills: Vec<String>,
+        tags: Vec<String>,
         limit: u32,
         offset: u32,
     ) -> Result<Vec<serde_json::Value>, CommonError> {
         self.do_search(SearchAgentRequest {
             tenant: tenant.to_string(),
             text: text.to_string(),
-            semantic: String::new(),
             limit,
             offset,
-        })
-        .await
-    }
-
-    pub async fn search_by_semantic(
-        &self,
-        tenant: &str,
-        semantic: &str,
-        limit: u32,
-        offset: u32,
-    ) -> Result<Vec<serde_json::Value>, CommonError> {
-        self.do_search(SearchAgentRequest {
-            tenant: tenant.to_string(),
-            text: String::new(),
-            semantic: semantic.to_string(),
-            limit,
-            offset,
+            skills,
+            tags,
         })
         .await
     }

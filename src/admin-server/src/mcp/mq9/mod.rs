@@ -185,17 +185,13 @@ pub fn mq9_tools() -> Vec<Tool> {
         },
         Tool {
             name: "mq9_discover_agents".to_string(),
-            description: "Find agents registered in the mq9 registry. Use this to locate agents with specific capabilities before sending them a message. Prefer 'semantic' for natural-language queries and 'text' for keyword searches. When both are provided, 'semantic' takes priority.".to_string(),
+            description: "Find agents registered in the mq9 registry. Use this to locate agents with specific capabilities before sending them a message. Searches by keyword across agent name, description and skills.".to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "text": {
                         "type": "string",
-                        "description": "Full-text keyword search (e.g. 'payment invoice')."
-                    },
-                    "semantic": {
-                        "type": "string",
-                        "description": "Semantic / natural-language search using vector similarity (e.g. 'process a payment and generate invoice'). Takes priority over 'text' when both are provided."
+                        "description": "Keyword search across agent name, description and skills (e.g. 'payment invoice')."
                     },
                     "limit": {
                         "type": "integer",

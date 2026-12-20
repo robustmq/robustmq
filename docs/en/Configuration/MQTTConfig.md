@@ -46,6 +46,29 @@ quic_port = 9083
 | `websockets_port` | `u32` | `8085` | MQTT over WebSocket Secure port |
 | `quic_port` | `u32` | `9083` | MQTT over QUIC port |
 
+#### Advertiser: identify tenant by port
+
+You can dedicate listener ports to tenants: a client connecting on a bound port belongs to that tenant, without a `<tenant>@` prefix in the client id / username or an MQTT 5 `tenant` user-property.
+
+```toml
+[[mqtt_runtime.server.advertiser]]
+tenant = "tenant_a"
+tcp_port = 1884
+tls_port = 1886
+
+[[mqtt_runtime.server.advertiser]]
+tenant = "tenant_b"
+tcp_port = 1887
+```
+
+| Configuration | Type | Default | Description |
+|---------------|------|---------|-------------|
+| `tenant` | `string` | required | Tenant bound to this listener port; the tenant must already exist |
+| `tcp_port` | `u32` | `0` | Dedicated MQTT over TCP port for the tenant; `0` disables it |
+| `tls_port` | `u32` | `0` | Dedicated MQTT over TLS port for the tenant; `0` disables it |
+
+> A port-bound tenant has the highest priority and overrides tenant information carried in the CONNECT packet (user-property / username / client_id prefix). A listener port must not collide with the main listener ports or other advertiser entries.
+
 ---
 
 ## 2. MQTT Auth & Runtime Configuration

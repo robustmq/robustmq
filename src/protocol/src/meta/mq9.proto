@@ -12,6 +12,10 @@ service Mq9Service {
   rpc DeleteAgent(DeleteAgentRequest) returns (DeleteAgentReply) {}
   rpc ListAgent(ListAgentRequest) returns (stream ListAgentReply) {}
   rpc SearchAgent(SearchAgentRequest) returns (SearchAgentReply) {}
+
+  rpc CreateForwardRule(CreateForwardRuleRequest) returns (CreateForwardRuleReply) {}
+  rpc DeleteForwardRule(DeleteForwardRuleRequest) returns (DeleteForwardRuleReply) {}
+  rpc ListForwardRule(ListForwardRuleRequest) returns (stream ListForwardRuleReply) {}
 }
 
 message CreateMailRequest {
@@ -61,9 +65,14 @@ message ListAgentReply {
 message SearchAgentRequest {
   string tenant = 1;
   string text = 2;
-  string semantic = 3;
+  reserved 3;
+  reserved "semantic";
   uint32 limit = 4;
   uint32 offset = 5;
+  // Structured filters (AND across dimensions, OR within a dimension).
+  // `skills` matches AgentCard skills[].id, `tags` matches skills[].tags.
+  repeated string skills = 6;
+  repeated string tags = 7;
 }
 
 message AgentSearchItem {
@@ -75,4 +84,26 @@ message AgentSearchItem {
 
 message SearchAgentReply {
   repeated AgentSearchItem items = 1;
+}
+
+message CreateForwardRuleRequest {
+  string tenant = 1 [(validate.rules).string.min_len = 1];
+  bytes content = 2 [(validate.rules).bytes.min_len = 1];
+}
+
+message CreateForwardRuleReply {}
+
+message DeleteForwardRuleRequest {
+  string tenant = 1 [(validate.rules).string.min_len = 1];
+  string rule_name = 2 [(validate.rules).string.min_len = 1];
+}
+
+message DeleteForwardRuleReply {}
+
+message ListForwardRuleRequest {
+  string tenant = 1;
+}
+
+message ListForwardRuleReply {
+  bytes rule = 1;
 }

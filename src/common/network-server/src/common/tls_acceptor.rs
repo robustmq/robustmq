@@ -68,6 +68,11 @@ pub(crate) fn load_key(path: &Path) -> io::Result<PrivateKeyDer<'static>> {
 
 pub async fn acceptor_tls_process(ctx: TlsAcceptorContext) -> ResultCommonError {
     let tls_acceptor = create_tls_accept()?;
+    let listen_port = ctx
+        .listener
+        .local_addr()
+        .map(|a| a.port() as u32)
+        .unwrap_or(0);
 
     for index in 1..=ctx.accept_thread_num {
         let listener = ctx.listener.clone();
@@ -138,7 +143,8 @@ pub async fn acceptor_tls_process(ctx: TlsAcceptorContext) -> ResultCommonError 
                                     NetworkConnectionType::Tls,
                                     addr,
                                     Some(connection_stop_sx.clone())
-                                );
+                                )
+                                .with_listen_port(listen_port);
                                 connection_manager.add_connection(connection.clone());
                                 connection_manager.add_tcp_tls_write(connection.connection_id, write_frame_stream);
 

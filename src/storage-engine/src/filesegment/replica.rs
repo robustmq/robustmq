@@ -19,7 +19,7 @@ use crate::filesegment::file::{data_file_segment, open_segment_write};
 use crate::filesegment::index::build::{
     delete_segment_index, save_index, BuildIndexRaw, IndexTypeEnum,
 };
-use crate::filesegment::read::segment_read_by_offset;
+use crate::filesegment::read::segment_read_by_offset_raw;
 use crate::filesegment::SegmentIdentity;
 use crate::isr::log::ReplicaLog;
 use async_trait::async_trait;
@@ -140,7 +140,7 @@ impl ReplicaLog for FileSegmentReplicaLog {
     ) -> Result<Vec<StorageRecord>, StorageEngineError> {
         let segment_iden = SegmentIdentity::new(shard, segment_seq);
         let mut segment_file = open_segment_write(&self.cache_manager, &segment_iden).await?;
-        let results = segment_read_by_offset(
+        let results = segment_read_by_offset_raw(
             &self.rocksdb_engine_handler,
             &mut segment_file,
             &segment_iden,

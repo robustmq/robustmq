@@ -54,4 +54,15 @@ pub struct NatsNodeExtend {
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 pub struct KafkaNodeExtend {
     pub tcp_addr: String,
+    /// Advertiser listeners (tenant-bound ports) registered by this node, so
+    /// tenant-bound Kafka clients keep using the matching listener when
+    /// Metadata / FindCoordinator point them at a broker.
+    #[serde(default)]
+    pub advertiser: Vec<KafkaAdvertiserNodeExtend>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, Debug)]
+pub struct KafkaAdvertiserNodeExtend {
+    pub tenant: String,
+    pub tcp_addr: String,
 }

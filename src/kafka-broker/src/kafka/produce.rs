@@ -41,7 +41,14 @@ pub async fn process_produce(
     cache: &Arc<KafkaCacheManager>,
     req: &ProduceRequest,
 ) -> Option<KafkaPacket> {
+    let start = std::time::Instant::now();
     if !VALID_ACKS.contains(&req.acks) {
+        common_metrics::kafka::record_kafka_request(
+            "produce",
+            start.elapsed().as_secs_f64() * 1000.0,
+            true,
+            0,
+        );
         return Some(KafkaPacket::ProduceResponse(produce_error_response(
             req,
             ResponseError::InvalidRequiredAcks,
@@ -52,6 +59,12 @@ pub async fn process_produce(
     // transactional produce rather than accept it with no atomicity guarantee.
     // Idempotent producers send a null transactional_id and are handled below.
     if req.transactional_id.is_some() {
+        common_metrics::kafka::record_kafka_request(
+            "produce",
+            start.elapsed().as_secs_f64() * 1000.0,
+            true,
+            0,
+        );
         return Some(KafkaPacket::ProduceResponse(produce_error_response(
             req,
             ResponseError::TransactionalIdAuthorizationFailed,
@@ -66,8 +79,32 @@ pub async fn process_produce(
     .await;
 
     if req.acks == PRODUCE_ACKS_NONE {
+        common_metrics::kafka::record_kafka_request(
+            "produce",
+            start.elapsed().as_secs_f64() * 1000.0,
+            false,
+            0,
+        );
         return None;
     }
+
+    let has_error = topic_responses
+        .iter()
+        .flat_map(|t| t.partition_responses.iter())
+        .any(|p| p.error_code != 0);
+    let bytes: u64 = req
+        .topic_data
+        .iter()
+        .flat_map(|t| t.partition_data.iter())
+        .filter_map(|p| p.records.as_ref())
+        .map(|r| r.len() as u64)
+        .sum();
+    common_metrics::kafka::record_kafka_request(
+        "produce",
+        start.elapsed().as_secs_f64() * 1000.0,
+        has_error,
+        bytes,
+    );
 
     Some(KafkaPacket::ProduceResponse(
         ProduceResponse::default().with_responses(topic_responses),
@@ -528,6 +565,60 @@ mod tests {
         assert_eq!(decoded.records[0].key(), None);
         assert_eq!(decoded.records[1].data.as_ref(), b"two");
         assert_eq!(decoded.records[1].key(), Some(b"k".as_ref()));
+    }
+
+    #[test]
+    fn decode_produce_records_decompresses_every_codec() {
+        let records = [
+            Record {
+                transactional: false,
+                control: false,
+                partition_leader_epoch: 0,
+                producer_id: NO_PRODUCER_ID,
+                producer_epoch: NO_PRODUCER_EPOCH,
+                timestamp_type: TimestampType::Creation,
+                offset: 0,
+                sequence: 0,
+                timestamp: 0,
+                key: None,
+                value: Some(bytes::Bytes::from_static(b"one")),
+                headers: Default::default(),
+            },
+            Record {
+                transactional: false,
+                control: false,
+                partition_leader_epoch: 0,
+                producer_id: NO_PRODUCER_ID,
+                producer_epoch: NO_PRODUCER_EPOCH,
+                timestamp_type: TimestampType::Creation,
+                offset: 1,
+                sequence: 1,
+                timestamp: 0,
+                key: None,
+                value: Some(bytes::Bytes::from_static(b"two")),
+                headers: Default::default(),
+            },
+        ];
+
+        for codec in [
+            Compression::Gzip,
+            Compression::Snappy,
+            Compression::Lz4,
+            Compression::Zstd,
+        ] {
+            let mut buf = bytes::BytesMut::new();
+            let opts = RecordEncodeOptions {
+                version: 2,
+                compression: codec,
+            };
+            RecordBatchEncoder::encode(&mut buf, records.iter(), &opts).unwrap();
+
+            let decoded = decode_produce_records("my-topic", &buf.freeze())
+                .unwrap_or_else(|| panic!("failed to decode {codec:?} batch"));
+            assert_eq!(decoded.records.len(), 2, "{codec:?}");
+            assert_eq!(decoded.records[0].data.as_ref(), b"one", "{codec:?}");
+            assert_eq!(decoded.records[1].data.as_ref(), b"two", "{codec:?}");
+        }
     }
 
     #[test]

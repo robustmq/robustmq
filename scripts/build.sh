@@ -48,9 +48,8 @@ BUILD_FRONTEND="${BUILD_FRONTEND:-false}"
 OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT_ROOT}/build}"
 BUILD_PROFILE="${BUILD_PROFILE:-release}"
 USE_SCCACHE="${USE_SCCACHE:-auto}"
-# Extra cargo --features to pass to the cmd crate (e.g. "vector-search" to
-# enable mq9 agent semantic/full-text search, off by default -- see
-# src/cmd/Cargo.toml). Comma-separated, same syntax as `cargo build --features`.
+# Extra cargo --features to pass to the cmd crate. Comma-separated, same
+# syntax as `cargo build --features`.
 FEATURES="${FEATURES:-}"
 DIAGNOSE_CACHE="false"
 
@@ -90,7 +89,6 @@ show_help() {
     echo "    --diagnose-cache        Print build cache settings and exit"
     echo "    --with-frontend         Build with frontend"
     echo "    --features FEATURES     Extra cargo --features for the cmd crate"
-    echo "                            (e.g. vector-search for mq9 agent search)"
     echo "    --clean                 Clean build directory before building"
     echo
     echo -e "${BOLD}EXAMPLES:${NC}"
@@ -643,7 +641,7 @@ main() {
                 ;;
             --features)
                 if [[ $# -lt 2 || -z "$2" ]]; then
-                    log_error "--features requires a value, e.g. vector-search"
+                    log_error "--features requires a value"
                     exit 1
                 fi
                 FEATURES="$2"

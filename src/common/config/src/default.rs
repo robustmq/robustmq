@@ -96,6 +96,7 @@ pub fn default_mqtt_server() -> MqttServer {
         websocket_port: 8083,
         websockets_port: 8085,
         quic_port: 9083,
+        advertiser: Vec::new(),
     }
 }
 

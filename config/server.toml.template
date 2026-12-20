@@ -151,6 +151,13 @@ websocket_port = 8083
 websockets_port = 8085
 quic_port = 9083
 
+# Advertiser listeners: dedicate a listener port to a tenant. Clients connecting
+# on the port are identified as that tenant. Port 0 disables a listener.
+# [[mqtt_runtime.server.advertiser]]
+# tenant = "tenant_a"
+# tcp_port = 1884
+# tls_port = 1886
+
 [mqtt_runtime.auth]
 default_user = "admin"
 default_password = "robustmq"                # CHANGE IN PRODUCTION
@@ -225,6 +232,12 @@ max_fetch_bytes = 4194304        # 4 MB, per-partition Fetch response cap
 max_message_bytes = 1048588      # single Produce record batch cap (MESSAGE_TOO_LARGE above this)
 max_describe_topic_partitions = 2000
 auto_create_topics_enable = true  # can be overridden via cluster dynamic config (KafkaDynamic)
+
+# Advertiser listeners: dedicate a listener port to a tenant. Clients connecting
+# on the port are served under that tenant.
+# [[kafka_runtime.advertiser]]
+# tenant = "tenant_a"
+# tcp_port = 9094
 
 [kafka_runtime.sasl]
 enabled = false

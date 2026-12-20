@@ -37,3 +37,95 @@ pub fn login_check(
         _ => false,
     }
 }
+
+/// Returns true when the connecting identity is blocked by the blacklist.
+pub fn is_connect_denied(
+    security_manager: &Arc<SecurityManager>,
+    tenant: &str,
+    user: &str,
+    client_id: &str,
+    source_ip: &str,
+) -> bool {
+    if !user.is_empty()
+        && common_security::auth::blacklist::is_user_blacklisted(security_manager, tenant, user)
+    {
+        return true;
+    }
+    if !client_id.is_empty()
+        && common_security::auth::blacklist::is_client_id_blacklisted(
+            security_manager,
+            tenant,
+            client_id,
+        )
+    {
+        return true;
+    }
+    if !source_ip.is_empty() {
+        match common_security::auth::blacklist::is_ip_blacklisted(
+            security_manager,
+            tenant,
+            source_ip,
+        ) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(e) => {
+                // Fail closed: an unverifiable blacklist state denies the connection.
+                tracing::error!("NATS blacklist lookup failed for ip {}: {}", source_ip, e);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Returns true when the connection is not allowed to publish to `subject`
+/// according to the ACL rules (super users bypass ACL).
+pub fn is_publish_denied(
+    security_manager: &Arc<SecurityManager>,
+    tenant: &str,
+    user: &str,
+    client_id: &str,
+    source_ip: &str,
+    subject: &str,
+) -> bool {
+    if common_security::login::super_user::is_super_user(security_manager, tenant, user) {
+        return false;
+    }
+    let action = metadata_struct::auth::acl::EnumAclAction::Publish;
+    if !user.is_empty() {
+        match common_security::auth::acl::is_user_acl_deny(
+            security_manager,
+            subject,
+            tenant,
+            user,
+            source_ip,
+            &action,
+        ) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(e) => {
+                // Fail closed: an unverifiable ACL state denies the publish.
+                tracing::error!("NATS ACL lookup failed for user {}: {}", user, e);
+                return true;
+            }
+        }
+    }
+    if !client_id.is_empty() {
+        match common_security::auth::acl::is_client_id_acl_deny(
+            security_manager,
+            subject,
+            tenant,
+            client_id,
+            source_ip,
+            &action,
+        ) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(e) => {
+                tracing::error!("NATS ACL lookup failed for client {}: {}", client_id, e);
+                return true;
+            }
+        }
+    }
+    false
+}

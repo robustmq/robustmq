@@ -33,7 +33,7 @@ Topic 级配置是 **动态配置**:通过标准 Kafka 协议读写,持久化在
 Topic 配置目前的行为是 **"可存取、可回显、动态源标记正确"**,但 **多数配置项尚未全部接入引擎行为**:
 
 - 配置写入后能被持久化,`DescribeConfigs` 会以正确的动态来源标记(dynamic topic config)回显。
-- 但配置值当前**不一定改变引擎的实际行为**。例如 `retention.ms` 仅部分应用;`cleanup.policy=compact`、`compression.type` 等大多尚未在存储引擎中强制生效。
+- 但配置值当前**不一定改变引擎的实际行为**。例如 `retention.ms` 仅部分应用;`cleanup.policy=compact` 等尚未在存储引擎中强制生效;`compression.type` 已用于 `Fetch` 响应批次的压缩编码。
 - 因此可以把 topic 配置视作"元数据先行":接口与回显已就绪,行为强制生效正在逐步补齐。
 
 配置强制生效已列入 [路线图](../Roadmap.md)。

@@ -17,12 +17,14 @@ use crate::core::tenant::get_tenant;
 use crate::handler::command::NatsProcessContext;
 use crate::nats::subscribe::subject_message_tag;
 use bytes::Bytes;
+use dashmap::DashMap;
 use metadata_struct::adapter::adapter_offset::AdapterOffsetStrategy;
 use metadata_struct::storage::adapter_read_config::AdapterReadConfig;
 use mq9_core::protocol::{
     DeliverPolicy, MsgAckReply, MsgAckReq, MsgFetchReply, MsgFetchReq, MsgItem,
 };
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use storage_adapter::consumer::StartOffsetStrategy;
 use storage_adapter::consumer_priority::PriorityGroupConsumer;
 use uuid::Uuid;
@@ -39,6 +41,18 @@ pub async fn process_fetch(
         serde_json::from_slice(payload).map_err(|e| NatsBrokerError::CommonError(e.to_string()))?;
 
     let tenant = get_tenant();
+
+    // Shared-subscription pull: serialize fetches for the same group so the
+    // read + offset-advance is atomic across competing consumers.
+    let _shared_guard = if req.shared.unwrap_or(false) {
+        match req.group_name.as_deref() {
+            Some(group_name) => Some(shared_fetch_lock(&tenant, mail_address, group_name).await),
+            None => None,
+        }
+    } else {
+        None
+    };
+
     let num_msgs = req
         .config
         .as_ref()
@@ -95,6 +109,15 @@ pub async fn process_fetch(
 
     if records.is_empty() && max_wait_ms > 0 {
         tokio::time::sleep(std::time::Duration::from_millis(max_wait_ms)).await;
+    }
+
+    // Shared subscription: advance the group offset as soon as the batch is
+    // handed out, so no other fetcher in the same group receives these
+    // messages. Non-shared mode keeps commit-on-ack semantics.
+    if req.shared.unwrap_or(false) && req.group_name.is_some() && !records.is_empty() {
+        let shard_offsets = max_offsets_by_shard(&records);
+        consumer.stage_offsets(&tenant, mail_address, &shard_offsets);
+        consumer.commit().await.map_err(NatsBrokerError::from)?;
     }
 
     let messages = records.into_iter().map(to_msg_item).collect();
@@ -175,6 +198,42 @@ async fn force_reset_offset(
     Ok(shard_offsets)
 }
 
+/// Acquire the per-(tenant, mailbox, group) mutex used to serialize shared
+/// subscription fetches.
+async fn shared_fetch_lock(
+    tenant: &str,
+    mail_address: &str,
+    group_name: &str,
+) -> tokio::sync::OwnedMutexGuard<()> {
+    static LOCKS: OnceLock<DashMap<String, Arc<tokio::sync::Mutex<()>>>> = OnceLock::new();
+    let locks = LOCKS.get_or_init(DashMap::new);
+    let key = format!("{tenant}/{mail_address}/{group_name}");
+    let lock = {
+        let entry = locks
+            .entry(key)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())));
+        entry.clone()
+    };
+    lock.lock_owned().await
+}
+
+/// Highest offset seen per shard in a fetched batch; committing `offset + 1`
+/// moves the group cursor past every record returned in this batch.
+fn max_offsets_by_shard(
+    records: &[metadata_struct::storage::record::StorageRecord],
+) -> HashMap<String, u64> {
+    let mut offsets: HashMap<String, u64> = HashMap::new();
+    for record in records {
+        let entry = offsets
+            .entry(record.metadata.shard.clone())
+            .or_insert(record.metadata.offset);
+        if record.metadata.offset > *entry {
+            *entry = record.metadata.offset;
+        }
+    }
+    offsets
+}
+
 fn deliver_to_strategy(req: &MsgFetchReq) -> StartOffsetStrategy {
     match &req.deliver {
         DeliverPolicy::Earliest => StartOffsetStrategy::Earliest,
@@ -185,7 +244,7 @@ fn deliver_to_strategy(req: &MsgFetchReq) -> StartOffsetStrategy {
 }
 
 fn to_msg_item(record: metadata_struct::storage::record::StorageRecord) -> MsgItem {
-    let (priority, header) = record
+    let (priority, header, reply_to, is_a2a) = record
         .protocol_data
         .as_ref()
         .and_then(|pd| pd.mq9.as_ref())
@@ -193,6 +252,8 @@ fn to_msg_item(record: metadata_struct::storage::record::StorageRecord) -> MsgIt
             (
                 mq9.priority.clone(),
                 mq9.header.as_ref().map(|h| h.to_vec()),
+                mq9.reply_to.clone(),
+                mq9.is_a2a,
             )
         })
         .unwrap_or_default();
@@ -203,6 +264,8 @@ fn to_msg_item(record: metadata_struct::storage::record::StorageRecord) -> MsgIt
         priority,
         header,
         create_time: record.metadata.create_t,
+        reply_to,
+        is_a2a,
     }
 }
 
@@ -240,4 +303,33 @@ pub async fn process_ack(
     Ok(MsgAckReply {
         error: String::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::max_offsets_by_shard;
+    use bytes::Bytes;
+    use metadata_struct::storage::record::{StorageRecord, StorageRecordMetadata};
+
+    fn record(shard: &str, offset: u64) -> StorageRecord {
+        StorageRecord {
+            metadata: StorageRecordMetadata::build(offset, shard.to_string(), 0),
+            protocol_data: None,
+            data: Bytes::new(),
+        }
+    }
+
+    #[test]
+    fn max_offsets_by_shard_picks_highest_offset_per_shard() {
+        let records = vec![
+            record("shard-a", 3),
+            record("shard-a", 7),
+            record("shard-b", 1),
+            record("shard-a", 5),
+        ];
+        let offsets = max_offsets_by_shard(&records);
+        assert_eq!(offsets.get("shard-a"), Some(&7));
+        assert_eq!(offsets.get("shard-b"), Some(&1));
+        assert!(max_offsets_by_shard(&[]).is_empty());
+    }
 }

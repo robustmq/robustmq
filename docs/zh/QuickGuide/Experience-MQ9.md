@@ -34,7 +34,7 @@ export NATS_URL=nats://localhost:4222
 
 ## 注册 Agent
 
-注册 Agent 及其能力描述。其他 Agent 可以通过关键词或语义意图发现它：
+注册 Agent 及其能力描述。其他 Agent 可以通过关键词发现它：
 
 ```bash
 nats request '$mq9.AI.AGENT.REGISTER' '{
@@ -48,13 +48,9 @@ nats request '$mq9.AI.AGENT.REGISTER' '{
 
 ## 发现 Agent
 
-通过语义意图或关键词发现 Agent：
+通过关键词发现 Agent（匹配 Agent 名称、描述与 skills）：
 
 ```bash
-# 语义检索
-nats request '$mq9.AI.AGENT.DISCOVER' '{"semantic":"帮我把中文翻译成英文","limit":5}'
-
-# 全文检索
 nats request '$mq9.AI.AGENT.DISCOVER' '{"text":"translator","limit":10}'
 ```
 

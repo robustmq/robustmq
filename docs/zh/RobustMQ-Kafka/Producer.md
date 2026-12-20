@@ -46,9 +46,8 @@
 
 ## 压缩
 
-生产侧压缩**全部支持**:客户端可用 gzip、snappy、lz4、zstd 压缩批次,Broker 在解批时解压。
-
-> **限制**:由于存储保存的是解码后的 record,消费侧 `Fetch` 目前**固定返回未压缩批次**,不还原生产时的压缩编码。
+- **生产侧压缩全部支持**:客户端可用 gzip、snappy、lz4、zstd 压缩批次,Broker 在解批时解压。
+- **消费侧压缩按 topic 配置**:`Fetch` 响应的 `RecordBatch` 按 topic 的 `compression.type` 重新编码,支持 `gzip` / `snappy` / `lz4` / `zstd` / `uncompressed`(大小写不敏感)。未配置或为 `producer` 时返回未压缩批次——存储保存的是解码后的 record,无法还原生产端原始压缩编码。配置变更会在 broker 本地缓存(约 5 秒)后生效。
 
 ## 已知限制
 
@@ -56,7 +55,7 @@
 |---|---|
 | LogAppendTime | 暂未应用(消息时间戳按客户端 CreateTime) |
 | 事务性生产 | 不支持(见[幂等生产](./Idempotence.md)与[兼容性与限制](./Compatibility-and-Limitations.md)) |
-| Fetch 侧压缩 | 固定返回未压缩 |
+| Fetch 侧压缩 | 按 `compression.type` 生效;`producer` 回落为未压缩 |
 
 ## 相关文档
 

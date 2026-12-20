@@ -16,6 +16,21 @@ Kafka 相关的静态配置集中在 `[kafka_runtime]` 段(SASL 在其子段 `[k
 | `max_message_bytes` | `1048588`(约 1 MiB) | 单个 `Produce` record batch 的大小上限。超过则拒绝并返回 `MESSAGE_TOO_LARGE`,与 Kafka 的 `message.max.bytes` / topic `max.message.bytes` 语义一致。 |
 | `max_describe_topic_partitions` | `2000` | 单个 `DescribeTopicPartitions` 响应最多返回的分区数,无论客户端 `response_partition_limit` 请求多大。 |
 
+### Advertiser:按端口识别 Tenant
+
+Kafka 协议报文本身不携带租户标识,RobustMQ 通过监听端口识别租户:连接到绑定端口的连接,其所有请求都归属该端口绑定的租户;未绑定的端口使用默认租户。
+
+```toml
+[[kafka_runtime.advertiser]]
+tenant = "tenant_a"
+tcp_port = 9094
+```
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `tenant` | 必填 | 绑定到该监听端口的租户名称 |
+| `tcp_port` | `0` | 该租户专用的 Kafka 监听端口,`0` 表示不启用 |
+
 ## `[kafka_runtime.sasl]`
 
 | 配置项 | 默认值 | 说明 |

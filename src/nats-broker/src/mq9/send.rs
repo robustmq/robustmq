@@ -32,6 +32,7 @@ const HEADER_DELAY: &str = "mq9-delay";
 const HEADER_TTL: &str = "mq9-ttl";
 const HEADER_TAGS: &str = "mq9-tags";
 const HEADER_PRIORITY: &str = "mq9-priority";
+const HEADER_REPLY_TO: &str = "mq9-reply-to";
 
 /// Parsed mq9-specific headers from a NATS HMSG header block.
 pub struct Mq9Headers {
@@ -45,6 +46,33 @@ pub struct Mq9Headers {
     pub tags: Vec<String>,
     /// `mq9-priority`: `normal` | `urgent` | `critical`. Defaults to `normal`.
     pub priority: Priority,
+    /// `mq9-reply-to`: callback mailbox stored with the message for replies.
+    pub reply_to: Option<String>,
+}
+
+/// Heuristic recognition of an A2A protocol message payload.
+///
+/// A2A `Message` objects carry `kind: "message"` (or, in older payloads
+/// without `kind`, a `messageId`/`message_id` plus a `parts` array and a
+/// `role` of `user`/`agent`).
+pub fn detect_a2a_message(payload: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(payload) else {
+        return false;
+    };
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    if obj.get("kind").and_then(|v| v.as_str()) == Some("message") {
+        return true;
+    }
+    let has_message_id = obj.contains_key("messageId") || obj.contains_key("message_id");
+    let has_parts = obj.get("parts").map(|v| v.is_array()).unwrap_or(false);
+    let has_role = obj
+        .get("role")
+        .and_then(|v| v.as_str())
+        .map(|r| matches!(r, "user" | "agent"))
+        .unwrap_or(false);
+    has_message_id && has_parts && has_role
 }
 
 /// Parse the raw NATS header block into `Mq9Headers`.
@@ -56,6 +84,7 @@ fn parse_mq9_headers(raw: &Bytes) -> Mq9Headers {
     let mut ttl_secs = None;
     let mut tags = vec![];
     let mut priority = Priority::Normal;
+    let mut reply_to = None;
 
     let text = match std::str::from_utf8(raw) {
         Ok(s) => s,
@@ -66,6 +95,7 @@ fn parse_mq9_headers(raw: &Bytes) -> Mq9Headers {
                 ttl_secs: None,
                 tags: vec![],
                 priority,
+                reply_to: None,
             }
         }
     };
@@ -91,6 +121,12 @@ fn parse_mq9_headers(raw: &Bytes) -> Mq9Headers {
                 HEADER_PRIORITY => {
                     priority = Priority::parse(val.trim()).unwrap_or(Priority::Normal);
                 }
+                HEADER_REPLY_TO => {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        reply_to = Some(trimmed.to_string());
+                    }
+                }
                 _ => {}
             }
         }
@@ -102,6 +138,7 @@ fn parse_mq9_headers(raw: &Bytes) -> Mq9Headers {
         ttl_secs,
         tags,
         priority,
+        reply_to,
     }
 }
 
@@ -147,13 +184,21 @@ pub async fn process_send(
         );
     }
 
+    // `mq9-reply-to` header wins over the NATS wire reply-to subject, so
+    // callers that only receive the message body can still find the callback
+    // mailbox.
+    let effective_reply_to = mq9_headers
+        .as_ref()
+        .and_then(|h| h.reply_to.clone())
+        .or_else(|| reply_to.map(|rp| rp.to_string()));
     let mut record = AdapterWriteRecord::new(mail_address.to_string(), payload.clone())
         .with_tags(system_tags)
         .with_protocol_data(Some(StorageRecordProtocolData {
             mq9: Some(StorageRecordProtocolDataMq9 {
                 priority: priority.to_string(),
                 header: headers.clone(),
-                reply_to: reply_to.map(|rp| rp.to_string()),
+                reply_to: effective_reply_to,
+                is_a2a: detect_a2a_message(payload),
             }),
             ..Default::default()
         }));
@@ -252,6 +297,25 @@ mod tests {
         assert_eq!(h.ttl_secs, Some(60));
         assert_eq!(h.tags, vec!["billing", "urgent", "vip"]);
         assert_eq!(h.priority, Priority::Critical);
+        assert_eq!(h.reply_to, None);
+    }
+
+    #[test]
+    fn test_parse_mq9_reply_to_header() {
+        let raw = Bytes::from("NATS/1.0\r\nmq9-reply-to: mailbox/reply-1\r\n\r\n");
+        let h = parse_mq9_headers(&raw);
+        assert_eq!(h.reply_to.as_deref(), Some("mailbox/reply-1"));
+    }
+
+    #[test]
+    fn test_detect_a2a_message() {
+        let msg = br#"{"kind":"message","messageId":"m1","role":"user","parts":[{"kind":"text","text":"hi"}]}"#;
+        assert!(detect_a2a_message(msg));
+        let legacy = br#"{"messageId":"m2","role":"agent","parts":[]}"#;
+        assert!(detect_a2a_message(legacy));
+        assert!(!detect_a2a_message(br#"{"hello":"world"}"#));
+        assert!(!detect_a2a_message(b"plain text"));
+        assert!(!detect_a2a_message(br#"{"kind":"task","id":"t1"}"#));
     }
 
     #[test]

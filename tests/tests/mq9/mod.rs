@@ -14,11 +14,14 @@
 
 pub mod agent_core;
 pub mod agent_discover;
+pub mod mq9_audit;
 pub mod mq9_core;
 pub mod mq9_delay;
 pub mod mq9_fetch;
+pub mod mq9_forward_rule;
 pub mod mq9_mail;
 pub mod mq9_msg_id;
 pub mod mq9_msg_tags;
 pub mod mq9_msg_ttl;
 pub mod mq9_priority;
+pub mod mq9_shared_fetch;

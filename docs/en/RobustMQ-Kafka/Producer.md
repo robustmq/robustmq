@@ -46,9 +46,8 @@ The per-batch size limit is governed by `max.message.bytes`, default **1048588**
 
 ## Compression
 
-Producer-side compression is **fully supported**: clients may compress batches with gzip, snappy, lz4, or zstd, and the broker decompresses on unpacking.
-
-> **Limit**: because the store keeps decoded records, the consumer-side `Fetch` currently **always returns uncompressed batches** and does not restore the producer's compression codec.
+- **Producer-side compression is fully supported**: clients may compress batches with gzip, snappy, lz4, or zstd, and the broker decompresses on unpacking.
+- **Consumer-side compression follows the topic config**: the `RecordBatch` in a `Fetch` response is re-encoded according to the topic's `compression.type` — `gzip` / `snappy` / `lz4` / `zstd` / `uncompressed` (case-insensitive). When unset or `producer`, it returns uncompressed batches because storage keeps decoded records and cannot restore the producer's original codec. Config changes take effect after the broker-local cache expires (about 5 seconds).
 
 ## Known Limits
 
@@ -56,7 +55,7 @@ Producer-side compression is **fully supported**: clients may compress batches w
 |---|---|
 | LogAppendTime | Not applied yet (timestamps use the client CreateTime) |
 | Transactional produce | Unsupported (see [Idempotence](./Idempotence.md) and [Compatibility and Limitations](./Compatibility-and-Limitations.md)) |
-| Fetch-side compression | Always returns uncompressed |
+| Fetch-side compression | Applied per `compression.type`; `producer` falls back to uncompressed |
 
 ## Related
 

@@ -97,6 +97,7 @@ mod tests {
                     num_msgs: Some(n),
                     max_wait_ms: None,
                 }),
+                shared: None,
             },
         )
         .await
@@ -175,6 +176,7 @@ mod tests {
                 from_id: None,
                 force_deliver: None,
                 config: None,
+                shared: None,
             },
         )
         .await;
@@ -215,6 +217,7 @@ mod tests {
                 from_id: None,
                 force_deliver: None,
                 config: None,
+                shared: None,
             },
         )
         .await;
@@ -256,6 +259,7 @@ mod tests {
                 from_id: Some(from_id),
                 force_deliver: None,
                 config: None,
+                shared: None,
             },
         )
         .await;
@@ -418,6 +422,7 @@ mod tests {
                 from_id: None,
                 force_deliver: Some(true),
                 config: None,
+                shared: None,
             },
         )
         .await;

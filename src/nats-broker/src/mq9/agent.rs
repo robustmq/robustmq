@@ -177,17 +177,18 @@ pub async fn process_agent_discover(
     let offset = (page - 1) * limit;
     let storage = Mq9AgentStorage::new(ctx.client_pool.clone());
 
-    let agents = if let Some(query) = req.semantic.as_deref().filter(|q| !q.is_empty()) {
+    let text = req.text.clone().unwrap_or_default();
+    let skills = req.skills.clone().unwrap_or_default();
+    let tags = req.tags.clone().unwrap_or_default();
+    let agents = if !text.is_empty() || !skills.is_empty() || !tags.is_empty() {
         storage
-            .search_by_semantic(&tenant, query, limit, offset)
-            .await?
-    } else if let Some(query) = req.text.as_deref().filter(|q| !q.is_empty()) {
-        storage
-            .search_by_text(&tenant, query, limit, offset)
+            .search(&tenant, &text, skills, tags, limit, offset)
             .await?
     } else {
         let list = storage.list(&tenant).await?;
         list.into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
             .map(|a| {
                 serde_json::json!({
                     "name": a.name,

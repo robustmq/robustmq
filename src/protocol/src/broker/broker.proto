@@ -158,6 +158,7 @@ enum BrokerUpdateCacheResourceType {
   AmqpExchange = 26;
   AmqpQueue = 27;
   AmqpBinding = 28;
+  Mq9ForwardRule = 29;
 }
 
 enum BrokerUpdateCacheActionType {

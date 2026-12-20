@@ -62,6 +62,7 @@ mod tests {
                 num_msgs: Some(num_msgs),
                 max_wait_ms: None,
             }),
+            shared: None,
         };
         let payload = Bytes::from(serde_json::to_string(&req).unwrap());
         let subject = Mq9Command::MsgFetch {

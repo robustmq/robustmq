@@ -81,6 +81,11 @@ websocket_port = 8083
 websockets_port = 8085
 quic_port = 9083
 
+# Dedicated listener bound to a tenant, used by the advertiser integration test.
+[[mqtt_runtime.server.advertiser]]
+tenant = "advertiser_tenant"
+tcp_port = 1884
+
 [nats_runtime]
 tcp_port = 4222
 tls_port = 4223
@@ -89,6 +94,11 @@ wss_port = 4443
 
 [kafka_runtime]
 tcp_port = 9092
+
+# Dedicated Kafka listener bound to a tenant, used by the advertiser integration test.
+[[kafka_runtime.advertiser]]
+tenant = "kafka_advertiser_tenant"
+tcp_port = 9094
 
 [amqp_runtime]
 tcp_port = 5672

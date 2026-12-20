@@ -79,6 +79,12 @@ pub struct MsgFetchReq {
     pub from_id: Option<u64>,
     pub force_deliver: Option<bool>,
     pub config: Option<MsgFetchConfig>,
+    /// Shared-subscription pull mode. When true and `group_name` is set,
+    /// concurrent fetchers in the same group compete for messages: offsets are
+    /// committed as soon as a message is returned to one fetcher, so each
+    /// message is delivered to only one member of the group.
+    #[serde(default)]
+    pub shared: Option<bool>,
 }
 
 // ── Reply item ────────────────────────────────────────────────────────────────
@@ -90,6 +96,12 @@ pub struct MsgItem {
     pub priority: String,
     pub header: Option<Vec<u8>>,
     pub create_time: u64,
+    /// Callback mailbox carried by the `mq9-reply-to` header (or NATS reply-to).
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    /// True when the payload was recognized as an A2A protocol message.
+    #[serde(default)]
+    pub is_a2a: bool,
 }
 
 // ── Per-command reply types ───────────────────────────────────────────────────
@@ -152,9 +164,14 @@ pub struct AgentReportReply {
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct AgentDiscoverReq {
     pub text: Option<String>,
-    pub semantic: Option<String>,
     pub limit: Option<u32>,
     pub page: Option<u32>,
+    /// Structured filter: match AgentCard `skills[].id` (any of).
+    #[serde(default)]
+    pub skills: Option<Vec<String>>,
+    /// Structured filter: match AgentCard `skills[].tags` (any of).
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]

@@ -10,7 +10,7 @@
 | 层级 | 运行方式 | 依赖 | 覆盖范围 |
 |---|---|---|---|
 | **in-proc** | `cargo test -p storage-engine --test mod` 直接运行 | 仅 in-proc mock | 复制流程、截断逻辑、ISR 维护、HW/acks、reconcile apply |
-| **cluster** | `cargo test -p storage-engine --test mod -- --ignored` | 起真实 broker+meta 集群 | 广播丢失后的 reconcile（当前仅有占位测试） |
+| **cluster** | `cargo test -p robustmq-test --test mod three_replica_ -- --ignored` | 起真实 3 节点 broker+meta 集群 | 复制链路、leader 切换/滚动重启、follower 追平（reconcile 兜底）、全量宕机空 ISR 恢复 |
 
 ---
 
@@ -109,7 +109,12 @@
 
 ---
 
-## Cluster 测试场景（标 `#[ignore]`，后续实现）
+## Cluster 测试场景（标 `#[ignore]`，已实现于 `tests/tests/engine/isr.rs`）
+
+> 实现在 `robustmq-test` 的 `tests/tests/engine/isr.rs`，需要运行中的 3 节点集群，全部标 `#[ignore]`。
+> - 基本复制 / 多轮滚动故障：`three_replica_replication_roundtrip`、`three_replica_chaos_rolling_kill`（覆盖 C1）
+> - follower 掉线后重启追平（reconcile 兜底）：`three_replica_follower_rejoin`（对应 C2）
+> - 全节点宕机恢复：`three_replica_all_crash_recovery`（对应 C3）
 
 ### C1: kill leader 触发 failover（kill_leader_triggers_failover）
 
@@ -155,13 +160,19 @@
 ## 实际测试文件与观察到的目标
 
 ```
-src/storage-engine/tests/mod.rs
+src/storage-engine/tests/mod.rs        # in-proc ISR tests (14 tests)
 └── isr/
-    ├── mod.rs      # modules imported by package integration-test target `mod`
+    ├── mod.rs
     ├── maintain.rs    # T3/T4: 7 tests
     ├── replication.rs # T1/T2: 2 async tests
     ├── commit.rs      # T5: 3 async tests
-    └── reconcile.rs    # T6: 2 in-proc tests + 1 ignored cluster placeholder
+    └── reconcile.rs    # T6: 2 in-proc tests
+
+tests/tests/engine/isr.rs              # cluster-level ISR tests (robustmq-test, #[ignore])
+├── three_replica_replication_roundtrip
+├── three_replica_follower_rejoin
+├── three_replica_all_crash_recovery
+└── three_replica_chaos_rolling_kill   # 10-round rolling-restart chaos drill
 ```
 
 ## 依赖说明
@@ -170,4 +181,6 @@ in-proc 测试依赖：`storage-engine` + `meta-service`（选举函数）+ `roc
 
 cluster 测试额外依赖：需要运行中的 broker+meta 集群；ignored test 的注释要求 `scripts/run-cluster.sh`，因此它不属于默认测试运行。
 
-`cargo test -p storage-engine --test mod -- --list` observed 15 ISR tests: 14 default in-proc tests and 1 ignored cluster placeholder. `-- --ignored` selects the ignored test, but it is still a TODO placeholder and cannot serve as end-to-end coverage evidence. Cargo's target name is `mod`, not `isr`.
+in-proc: `cargo test -p storage-engine --test mod` runs 14 ISR tests (all default, no ignored placeholder left).
+
+cluster: `cargo test -p robustmq-test --test mod three_replica_ -- --ignored` selects the cluster-level ISR tests (require the 3-node cluster from `config/cluster/server-{1,2,3}.toml`). Cargo's target name is `mod`, not `isr`.

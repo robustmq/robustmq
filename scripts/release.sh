@@ -57,8 +57,7 @@ PLATFORM="${PLATFORM:-}"
 # Exported so build.sh (invoked as a subprocess via build_package) sees the
 # same override, whether it came from the PLATFORM env var or --platform.
 export PLATFORM
-# Extra cargo --features passed through to build.sh, e.g. "vector-search" to
-# build the mq9-agent-search-enabled package (see src/cmd/Cargo.toml).
+# Extra cargo --features passed through to build.sh.
 FEATURES="${FEATURES:-}"
 export FEATURES
 
@@ -100,7 +99,6 @@ show_help() {
     echo "    --platform PLATFORM        Override the auto-detected platform name"
     echo "                               (e.g. linux-amd64-manylinux2014)"
     echo "    --features FEATURES        Extra cargo --features to build with"
-    echo "                               (e.g. vector-search for mq9 agent search)"
     echo
     echo -e "${BOLD}ENVIRONMENT VARIABLES:${NC}"
     echo "    GITHUB_TOKEN              GitHub personal access token"

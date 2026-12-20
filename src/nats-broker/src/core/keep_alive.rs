@@ -61,8 +61,25 @@ impl NatsClientKeepAlive {
         let conf = broker_config();
         let timeout = conf.nats_runtime.ping_interval * conf.nats_runtime.ping_max;
         let alive_ids = self.close_stale_connections(timeout).await;
+        // Only PING connections that completed the CONNECT handshake and have
+        // been open for at least one ping interval. Pinging earlier makes the
+        // server PING race ahead of the PONG a client expects as the reply to
+        // its handshake PING (`nats` CLI / Go client fail with "expected
+        // 'PONG', got 'PING'"); nats-server likewise waits a full interval.
+        let now = now_second();
+        let ping_ids: Vec<u64> = alive_ids
+            .into_iter()
+            .filter(|id| {
+                self.cache_manager
+                    .get_connection(*id)
+                    .map(|c| {
+                        should_server_ping(c.create_time, now, conf.nats_runtime.ping_interval)
+                    })
+                    .unwrap_or(false)
+            })
+            .collect();
         self.ping_alive_connections(
-            &alive_ids,
+            &ping_ids,
             conf.nats_runtime.ping_send_chunk,
             conf.nats_runtime.ping_interval,
         )
@@ -174,6 +191,11 @@ impl NatsClientKeepAlive {
     }
 }
 
+/// Whether the server may send its own PING to a handshaked connection.
+fn should_server_ping(connect_time: u64, now: u64, ping_interval: u64) -> bool {
+    now.saturating_sub(connect_time) >= ping_interval
+}
+
 async fn send_err_and_close(cm: &Arc<ConnectionManager>, connect_id: u64) {
     let send_fut = write_nats_packet(
         cm,
@@ -198,5 +220,18 @@ async fn send_ping(cm: &Arc<ConnectionManager>, connect_id: u64) {
         Ok(Ok(())) => debug!(connect_id, "Sent PING to NATS connection"),
         Ok(Err(e)) => debug!(connect_id, "Failed to send PING: {}", e),
         Err(_) => debug!(connect_id, "Timed out sending PING"),
+    }
+}
+
+#[cfg(test)]
+mod ping_tests {
+    use super::should_server_ping;
+
+    #[test]
+    fn server_ping_waits_one_interval_after_connect() {
+        assert!(!should_server_ping(100, 100, 30));
+        assert!(!should_server_ping(100, 129, 30));
+        assert!(should_server_ping(100, 130, 30));
+        assert!(!should_server_ping(200, 100, 30));
     }
 }

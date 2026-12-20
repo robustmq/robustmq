@@ -131,10 +131,10 @@ mod tests {
         let reply = register_agent(&nats, &agent_name, &card).await;
         assert!(reply.error.is_empty(), "register failed: {}", reply.error);
 
-        // wait for raft write + fts index to be ready
+        // wait for the raft write to replicate and become visible
         sleep(Duration::from_secs(PROPAGATION_DELAY)).await;
 
-        // ── 2. DISCOVER by text — must find the agent ─────────────────────────
+        // ── 2. DISCOVER by keyword — must find the agent ──────────────────────
         let found = discover(
             &nats,
             &AgentDiscoverReq {
@@ -150,6 +150,38 @@ mod tests {
             "agent not found by text search"
         );
 
+        // ── 2b. DISCOVER by structured skill id — must find; unknown skill — must not ─
+        let by_skill = discover(
+            &nats,
+            &AgentDiscoverReq {
+                skills: Some(vec!["payment".to_string()]),
+                limit: Some(100),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(
+            by_skill.error.is_empty(),
+            "discover error: {}",
+            by_skill.error
+        );
+        assert!(
+            agent_name_in_reply(&by_skill, &agent_name),
+            "agent not found by skill id"
+        );
+        let by_missing = discover(
+            &nats,
+            &AgentDiscoverReq {
+                skills: Some(vec![format!("no-such-skill-{agent_name}")]),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(
+            !agent_name_in_reply(&by_missing, &agent_name),
+            "agent must not match an unknown skill id"
+        );
+
         // ── 3. unregister ─────────────────────────────────────────────────────
         let unregister_reply = unregister_agent(&nats, &agent_name).await;
         assert!(
@@ -160,7 +192,7 @@ mod tests {
 
         sleep(Duration::from_secs(PROPAGATION_DELAY)).await;
 
-        // ── 4. DISCOVER by text — must not find the agent ─────────────────────
+        // ── 4. DISCOVER by keyword — must not find the agent ──────────────────
         let gone = discover(
             &nats,
             &AgentDiscoverReq {
@@ -170,65 +202,6 @@ mod tests {
         )
         .await;
         println!("discover (text) after unregister: {:?}", gone);
-        assert!(gone.error.is_empty(), "discover error: {}", gone.error);
-        assert!(
-            !agent_name_in_reply(&gone, &agent_name),
-            "agent should not be found after unregister"
-        );
-    }
-
-    #[tokio::test]
-    async fn mq9_agent_discover_semantic_test() {
-        let nats = nats_connect().await;
-        let agent_name = format!(
-            "payment-agent-{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..8]
-        );
-        let card = make_payment_agent(&agent_name);
-
-        // ── 1. register ───────────────────────────────────────────────────────
-        let reply = register_agent(&nats, &agent_name, &card).await;
-        assert!(reply.error.is_empty(), "register failed: {}", reply.error);
-
-        // wait for raft write + vector index to be ready
-        sleep(Duration::from_secs(PROPAGATION_DELAY)).await;
-
-        // ── 2. DISCOVER by semantic — must find the agent ─────────────────────
-        let found = discover(
-            &nats,
-            &AgentDiscoverReq {
-                semantic: Some("process a payment and generate invoice".to_string()),
-                ..Default::default()
-            },
-        )
-        .await;
-        println!("discover (semantic) reply: {:?}", found);
-        assert!(found.error.is_empty(), "discover error: {}", found.error);
-        assert!(
-            agent_name_in_reply(&found, &agent_name),
-            "agent not found by semantic search"
-        );
-
-        // ── 3. unregister ─────────────────────────────────────────────────────
-        let unregister_reply = unregister_agent(&nats, &agent_name).await;
-        assert!(
-            unregister_reply.error.is_empty(),
-            "unregister failed: {}",
-            unregister_reply.error
-        );
-
-        sleep(Duration::from_secs(PROPAGATION_DELAY)).await;
-
-        // ── 4. DISCOVER by semantic — must not find the agent ─────────────────
-        let gone = discover(
-            &nats,
-            &AgentDiscoverReq {
-                semantic: Some("process a payment and generate invoice".to_string()),
-                ..Default::default()
-            },
-        )
-        .await;
-        println!("discover (semantic) after unregister: {:?}", gone);
         assert!(gone.error.is_empty(), "discover error: {}", gone.error);
         assert!(
             !agent_name_in_reply(&gone, &agent_name),

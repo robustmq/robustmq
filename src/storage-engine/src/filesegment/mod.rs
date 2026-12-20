@@ -28,7 +28,9 @@ pub mod write_manager;
 mod tests {
     use super::SegmentIdentity;
     use crate::core::test_tool::test_init_segment;
-    use crate::filesegment::delete::{delete_by_segment, delete_by_shard};
+    use crate::filesegment::delete::{
+        delete_by_segment, delete_by_shard, delete_offsets, is_offset_deleted,
+    };
     use crate::filesegment::file::SegmentFile;
     use crate::filesegment::read::{
         segment_read_by_key, segment_read_by_offset, segment_read_by_tag,
@@ -268,6 +270,59 @@ mod tests {
             tag_results[0].record.metadata.key.as_deref(),
             Some(b"live-key".as_ref())
         );
+    }
+
+    // Records deleted by offset are filtered from every read path, and the
+    // tombstones disappear together with the segment.
+    #[tokio::test]
+    async fn filesegment_delete_by_offset_filters_all_read_paths() {
+        let (seg, cache, fold, db) = setup_and_write(5).await;
+
+        delete_offsets(&cache, &db, &seg.shard_name, &[1, 3])
+            .await
+            .unwrap();
+
+        // read by offset: offset order, deleted offsets skipped
+        let mut sf = SegmentFile::new(seg.shard_name.clone(), seg.segment, fold.clone())
+            .await
+            .unwrap();
+        let results = segment_read_by_offset(&db, &mut sf, &seg, 0, 1 << 30, 100)
+            .await
+            .unwrap();
+        let offsets: Vec<u64> = results.iter().map(|r| r.record.metadata.offset).collect();
+        assert_eq!(offsets, vec![0, 2, 4]);
+
+        // reading from a deleted offset skips it and continues with later records
+        let partial = segment_read_by_offset(&db, &mut sf, &seg, 1, 1 << 30, 100)
+            .await
+            .unwrap();
+        let offsets: Vec<u64> = partial.iter().map(|r| r.record.metadata.offset).collect();
+        assert_eq!(offsets, vec![2, 4]);
+
+        // read by key: deleted record is gone, live record still readable
+        let deleted_key = segment_read_by_key(&cache, &db, &seg.shard_name, b"key-1")
+            .await
+            .unwrap();
+        assert!(
+            deleted_key.is_empty(),
+            "deleted record must not be returned by key"
+        );
+        let live_key = segment_read_by_key(&cache, &db, &seg.shard_name, b"key-2")
+            .await
+            .unwrap();
+        assert_eq!(live_key.len(), 1);
+
+        // read by tag: shared tag only returns surviving records
+        let by_tag = segment_read_by_tag(&cache, &db, &seg.shard_name, "shared-tag", None, 100)
+            .await
+            .unwrap();
+        let tag_offsets: Vec<u64> = by_tag.iter().map(|r| r.record.metadata.offset).collect();
+        assert_eq!(tag_offsets, vec![0, 2, 4]);
+
+        // tombstones exist and are cleaned up with the segment prefix
+        assert!(is_offset_deleted(&db, &seg, 1).unwrap());
+        delete_by_segment(&cache, &db, &seg).await.unwrap();
+        assert!(!is_offset_deleted(&db, &seg, 1).unwrap());
     }
 }
 

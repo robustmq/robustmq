@@ -28,7 +28,7 @@ See [System Architecture](./SystemArchitecture.md) for details.
 | ACL / quotas | 🟡 | Manageable, but **not enforced** for authorization or throttling |
 | Delegation tokens | ✅ | Metadata management (tokens do not participate in auth) |
 | Metadata / DescribeCluster | ✅ | Cluster topology, brokers, topic / partition info |
-| Fetch compression | 🟡 | Consumer side always returns **uncompressed** records |
+| Fetch compression | ✅ | Re-encoded per the topic's `compression.type` (uncompressed by default) |
 | Transactions | ❌ | Not advertised, not supported (reasons below) |
 | Share Group (KIP-932) | ❌ | Not supported |
 
