@@ -135,11 +135,8 @@ pub fn generate_token(config: &BrokerConfig) -> Result<(String, u64), jsonwebtok
         iat: now,
         exp: now + ttl_secs,
     };
-    let token = encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(config.admin.jwt_secret.as_bytes()),
-    )?;
+    let encoding_key = EncodingKey::from_secret(config.admin.jwt_secret.as_bytes())?;
+    let token = encode(&Header::default(), &claims, &encoding_key)?;
     Ok((token, ttl_secs))
 }
 
@@ -147,11 +144,8 @@ pub fn verify_token(
     token: &str,
     config: &BrokerConfig,
 ) -> Result<Claims, jsonwebtoken::errors::Error> {
-    let token_data = decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(config.admin.jwt_secret.as_bytes()),
-        &Validation::default(),
-    )?;
+    let decoding_key = DecodingKey::from_secret(config.admin.jwt_secret.as_bytes())?;
+    let token_data = decode::<Claims>(token, &decoding_key, &Validation::default())?;
     Ok(token_data.claims)
 }
 

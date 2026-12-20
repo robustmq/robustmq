@@ -54,6 +54,36 @@ check_port() {
     fi
 }
 
+# Verify all three cluster broker processes are still alive and, for the AMQP suite,
+# that every node's AMQP listener is accepting connections. A node that registers and
+# then exits during startup would otherwise only surface later as confusing
+# "Connection refused" errors from the Java multi-node tests.
+verify_cluster_healthy() {
+    local failed=0
+    for i in 1 2 3; do
+        if ! pgrep -f "config/cluster/server-${i}.toml" >/dev/null 2>&1; then
+            echo "❌ Cluster node server-${i} is not running"
+            failed=1
+        fi
+    done
+    if [ "$SUITE" == "amqp" ]; then
+        for port in 5672 5772 5872; do
+            if ! check_port "$port"; then
+                echo "❌ AMQP port ${port} is not listening"
+                failed=1
+            fi
+        done
+    fi
+    if [ "$failed" -ne 0 ]; then
+        for i in 1 2 3; do
+            echo "--- server-${i} log (last 80 lines) ---"
+            tail -n 80 "data/cluster-logs/server-${i}.log" 2>/dev/null || true
+        done
+        return 1
+    fi
+    return 0
+}
+
 # Function to get detailed port information
 get_port_info() {
     PORT=$1
@@ -211,6 +241,11 @@ if [ "$START_BROKER" == "true" ]; then
     echo "✅ All required ports are available"
     echo ""
 
+    # Compile the integration test binary before bringing the cluster up so the
+    # broker processes are not sitting idle through a long cold build.
+    echo "Prebuilding integration test binaries..."
+    cargo nextest run --no-run --package robustmq-test --test mod
+
     echo "Starting 3-node cluster via scripts/cluster.sh..."
     echo "=========================================="
 
@@ -228,6 +263,11 @@ if [ "$START_BROKER" == "true" ]; then
     # Give it a few more seconds to stabilize
     echo "Waiting 5s for cluster to stabilize..."
     sleep 5
+
+    if ! verify_cluster_healthy; then
+        echo "❌ Cluster health check failed after startup"
+        exit 1
+    fi
 else
     echo "Skipping broker startup (assuming broker is already running)..."
 fi
@@ -318,6 +358,10 @@ case "$SUITE" in
 
         echo "Running RabbitMQ Java-client integration tests..."
         require_mvn RabbitMQ
+        if [ "$START_BROKER" == "true" ] && ! verify_cluster_healthy; then
+            echo "❌ Cluster health check failed before RabbitMQ Java tests"
+            exit 1
+        fi
         (cd tests/rabbitmq-java && mvn -q test)
         ;;
 esac
