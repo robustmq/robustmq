@@ -90,6 +90,8 @@ frequency = 'never'  # Don't generate reports (reduces disk I/O)
 
 # Test execution settings
 [env]
+# Force aws-lc-sys to use its C compiler builder instead of CMake.
+AWS_LC_SYS_CMAKE_BUILDER = "0"
 # Let the Rust test harness choose local CPU parallelism. Override with RUST_TEST_THREADS if needed.
 # Reduce test output verbosity
 RUST_TEST_NOCAPTURE = "0"

@@ -163,7 +163,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             protobuf-compiler \
-            cmake \
+            libpaho-mqtt-dev \
             pkg-config \
             libssl-dev \
             libsasl2-dev \
@@ -171,7 +171,6 @@ jobs:
             libzstd-dev \
             libclang-dev
           protoc --version
-          cmake --version
 
       - name: Install coverage tools
         uses: taiki-e/install-action@v2

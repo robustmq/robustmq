@@ -2,6 +2,8 @@
 # Rust Build Artifacts
 # ====================
 /target/
+# Maven build output (tests/kafka-java, tests/rabbitmq-java)
+tests/*/target/
 **/*.rs.bk
 *.pdb
 

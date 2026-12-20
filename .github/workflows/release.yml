@@ -89,12 +89,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler cmake pkg-config libssl-dev libsasl2-dev libcurl4-openssl-dev libzstd-dev
+          sudo apt-get install -y protobuf-compiler libpaho-mqtt-dev pkg-config libssl-dev libsasl2-dev libcurl4-openssl-dev libzstd-dev
 
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install protobuf cmake
+          brew install protobuf libpaho-mqtt
+          PAHO_PREFIX="$(brew --prefix libpaho-mqtt)"
+          echo "PAHO_MQTT_C_LIB_DIR=${PAHO_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "PAHO_MQTT_C_INCLUDE_DIR=${PAHO_PREFIX}/include" >> "$GITHUB_ENV"
 
       - name: Install system dependencies (Windows)
         if: runner.os == 'Windows'
@@ -284,7 +287,6 @@ jobs:
           tar xzf /tmp/cmake.tar.gz -C /opt
           ln -sf /opt/cmake-3.28.1-linux-x86_64/bin/cmake /usr/local/bin/cmake
           ln -sf /opt/cmake-3.28.1-linux-x86_64/bin/ctest /usr/local/bin/ctest
-          cmake --version
 
           # jq isn't in manylinux2014's (CentOS 7) base yum repos without
           # EPEL; grab the static binary instead, same approach as
@@ -437,7 +439,6 @@ jobs:
           tar xzf /tmp/cmake.tar.gz -C /opt
           ln -sf /opt/cmake-3.28.1-linux-aarch64/bin/cmake /usr/local/bin/cmake
           ln -sf /opt/cmake-3.28.1-linux-aarch64/bin/ctest /usr/local/bin/ctest
-          cmake --version
 
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
             sh -s -- -y --profile minimal --default-toolchain 1.97.0
