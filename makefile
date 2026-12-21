@@ -120,6 +120,12 @@ ig-test-mq9: ## Run MQ9 integration tests (assumes broker is already running)
 ig-test-mq9-ci: ## Run MQ9 integration tests with broker startup (for CI)
 	/bin/bash ./scripts/ig-test.sh mq9 --start-broker
 
+.PHONY: ig-test-delay ig-test-delay-ci
+ig-test-delay: ## Run delayed-delivery integration tests (assumes broker is already running)
+	/bin/bash ./scripts/ig-test.sh delay
+ig-test-delay-ci: ## Run delayed-delivery integration tests with broker startup (for CI)
+	/bin/bash ./scripts/ig-test.sh delay --start-broker
+
 .PHONY: ig-test-kafka ig-test-kafka-ci
 ig-test-kafka: ## Run Kafka integration tests, incl. Java client (assumes broker is already running)
 	/bin/bash ./scripts/ig-test.sh kafka

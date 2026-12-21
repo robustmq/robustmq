@@ -43,6 +43,9 @@ pub(crate) struct PendingPublish {
     // Set when Confirm.Select is active on this channel: the delivery_tag to
     // ack/nack once this publish's writes to storage resolve.
     pub(crate) confirm_seqno: Option<u64>,
+    // The `delay` header, read from the Content Header: the seconds to hold the
+    // message back, or why the value is refused.
+    pub(crate) delay: Option<Result<u64, String>>,
 }
 
 /// Local record of what a `Basic.Consume` targets, so Cancel/channel-close/

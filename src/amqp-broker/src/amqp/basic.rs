@@ -22,6 +22,7 @@ use amq_protocol::protocol::confirm;
 use amq_protocol::protocol::confirm::SelectOk as ConfirmSelectOk;
 use amq_protocol::protocol::AMQPClass;
 use amq_protocol::types::{AMQPValue, FieldTable};
+use delay_message::manager::DelayMessageManager;
 use grpc_clients::pool::ClientPool;
 use metadata_struct::storage::record::{StorageRecord, StorageRecordProtocolDataAmqp};
 use storage_adapter::driver::StorageDriverManager;
@@ -140,6 +141,7 @@ pub(crate) struct BasicCtx {
     pub amqp_cache: Arc<AmqpCacheManager>,
     pub client_pool: Arc<ClientPool>,
     pub push_manager: Arc<AmqpPushManager>,
+    pub delay_message_manager: Arc<DelayMessageManager>,
 }
 
 pub(crate) async fn process_basic_full(
@@ -241,6 +243,7 @@ pub(crate) async fn process_basic_full(
                     body_size: None,
                     body: Vec::new(),
                     confirm_seqno,
+                    delay: None,
                 },
             );
             None

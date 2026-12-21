@@ -121,6 +121,16 @@ nats pub --header "Content-Type:application/json" \
          orders.created '{"order_id":"001"}'
 ```
 
+### 延迟投递
+
+在 `HPUB` 中加入 `delay` header(值为整数秒),消息会被立即接受,并在延迟结束时投递一次,投递给当时订阅该 subject 的订阅者(包括 Queue Group)。在此之前任何人都收不到它。投递时会去掉 `delay` header,payload、reply 地址和其他 header 保持不变,如同在投递那一刻发布。同一秒到期的消息按发布顺序投递,`delay: 0` 立即投递。
+
+```bash
+nats pub --header "delay:30" orders.reminder '{"order_id":"001"}'
+```
+
+不是整数秒的值(`5.5`、`5s`、`-5`、空值)会被 `-ERR` 拒绝。到期时间以整秒计算。等待中的消息在 Broker 重启后仍会投递,且与发布者和订阅者连接哪个节点无关;可通过 [Admin API](../Api/CLUSTER.md) 列出和取消(`/api/cluster/delay-message/list`、`/api/cluster/delay-message/cancel`)。MQTT 的 `$delayed/<秒>/<topic>` 和 mq9 的 `mq9-delay` header 行为相同。
+
 ---
 
 ## Pub/Sub

@@ -25,6 +25,8 @@ service BrokerService {
   rpc SendShareGroupMessage(SendShareGroupMessageRequest) returns (SendShareGroupMessageReply) {}
   rpc QueryReplicaLeo(QueryReplicaLeoRequest) returns (QueryReplicaLeoReply) {}
   rpc FetchAmqpQueueMessage(FetchAmqpQueueMessageRequest) returns (FetchAmqpQueueMessageReply) {}
+  rpc ListHeldDelayMessage(ListHeldDelayMessageRequest) returns (ListHeldDelayMessageReply) {}
+  rpc CancelDelayMessage(CancelDelayMessageRequest) returns (CancelDelayMessageReply) {}
 }
 
 message UpdateCacheRequest {
@@ -126,6 +128,31 @@ message FetchAmqpQueueMessageReply {
   bytes record = 2;
   uint64 offset = 3;
   optional uint64 index_offset = 4;
+}
+
+// One node's part of the admin list of delayed messages: the messages its delay queue holds.
+message ListHeldDelayMessageRequest {
+  // The list's query parameters (paging, sorting, filter), as JSON.
+  string query = 1;
+}
+
+message ListHeldDelayMessageReply {
+  // False while the node cannot list from memory (its recovery has not ended).
+  bool complete = 1;
+  // How many of the node's messages the query's filter keeps.
+  uint64 total = 2;
+  // As JSON, the first ones in the query's order, up to the end of the page asked for.
+  bytes entries = 3;
+}
+
+// Cancels a delayed message on the node whose delay queue holds it.
+message CancelDelayMessageRequest {
+  string unique_id = 1;
+}
+
+message CancelDelayMessageReply {
+  // False when the message was not waiting.
+  bool cancelled = 1;
 }
 
 enum BrokerUpdateCacheResourceType {

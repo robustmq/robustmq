@@ -21,6 +21,7 @@ use amq_protocol::protocol::connection::AMQPMethod as ConnMethod;
 use amq_protocol::protocol::AMQPClass;
 use async_trait::async_trait;
 use common_security::manager::SecurityManager;
+use delay_message::manager::DelayMessageManager;
 use grpc_clients::pool::ClientPool;
 use metadata_struct::connection::NetworkConnection;
 use network_server::command::{ArcCommandAdapter, Command};
@@ -42,6 +43,7 @@ pub fn create_command_with_state(
     security_manager: Arc<SecurityManager>,
     client_pool: Arc<ClientPool>,
     push_manager: Arc<AmqpPushManager>,
+    delay_message_manager: Arc<DelayMessageManager>,
 ) -> ArcCommandAdapter {
     Arc::new(Box::new(AmqpHandlerCommand::new(
         storage_driver_manager,
@@ -49,6 +51,7 @@ pub fn create_command_with_state(
         security_manager,
         client_pool,
         push_manager,
+        delay_message_manager,
     )))
 }
 
@@ -59,6 +62,7 @@ pub struct AmqpHandlerCommand {
     security_manager: Arc<SecurityManager>,
     client_pool: Arc<ClientPool>,
     push_manager: Arc<AmqpPushManager>,
+    delay_message_manager: Arc<DelayMessageManager>,
 }
 
 impl AmqpHandlerCommand {
@@ -68,6 +72,7 @@ impl AmqpHandlerCommand {
         security_manager: Arc<SecurityManager>,
         client_pool: Arc<ClientPool>,
         push_manager: Arc<AmqpPushManager>,
+        delay_message_manager: Arc<DelayMessageManager>,
     ) -> Self {
         AmqpHandlerCommand {
             storage_driver_manager,
@@ -75,6 +80,7 @@ impl AmqpHandlerCommand {
             security_manager,
             client_pool,
             push_manager,
+            delay_message_manager,
         }
     }
 
@@ -84,6 +90,7 @@ impl AmqpHandlerCommand {
             amqp_cache: self.amqp_cache.clone(),
             client_pool: self.client_pool.clone(),
             push_manager: self.push_manager.clone(),
+            delay_message_manager: self.delay_message_manager.clone(),
         }
     }
 }

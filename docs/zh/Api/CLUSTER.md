@@ -1417,6 +1417,30 @@ curl -X POST http://localhost:58080/api/cluster/tenant/update \
 
 ---
 
+### 20. 延迟消息
+
+> 等待稍后投递的消息，覆盖所有节点和所有来源：MQTT 的 `$delayed/<秒数>/<主题>`、mq9 的 `mq9-delay` 头，以及 NATS、Kafka、AMQP 的 `delay` 头（整数秒；AMQP 写在消息属性的 headers 表中）。消息投递或取消后即从列表中移除。
+
+#### 20.1 延迟消息列表
+- **接口**: `GET /api/cluster/delay-message/list`
+- **请求参数**: `limit`、`page`、`sort_field`、`sort_by`、`filter_field`、`filter_values`、`exact_match`
+- `sort_field` 与 `filter_field`: `id` | `tenant` | `protocol` | `target` | `partition` | `due_time`
+- **响应示例**:
+```json
+{ "code": 0, "data": { "data": [ { "id": "4f0c2b1e9a6d4c0b8e2f", "tenant": "default", "protocol": "kafka", "target": "orders", "partition": 0, "due_time": 1765443600 } ], "total_count": 1 } }
+```
+- `protocol`: `mqtt` | `mq9` | `nats` | `kafka` | `amqp`（旧版本保存的消息为 `unknown`）
+- `target`: 消息将投递到的主题、subject 或队列；`partition` 仅 Kafka 消息返回
+- `due_time`: 消息到期的时间（Unix 秒）
+
+#### 20.2 取消延迟消息
+- **接口**: `POST /api/cluster/delay-message/cancel`
+- **描述**: 取消一条正在等待的延迟消息，无论它在哪个节点等待，取消后不再投递。消息不在等待中（从未延迟、已投递或已取消）时返回错误。
+- **请求体**: `{ "id": "4f0c2b1e9a6d4c0b8e2f" }`
+- **响应**: 成功返回 `"success"`。
+
+---
+
 ## 注意事项
 
 1. **响应格式**: 成功时 `code` 为 `0`，`error` 为 `null`；失败时 `code` 为 `100`，`error` 包含错误信息

@@ -12,21 +12,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use crate::manager::DelayMessageManager;
+use crate::delay::decode_delay_index_info;
+use crate::manager::{is_ordered_protocol, DelayMessageManager};
 use crate::pop::process_expired_delay_message;
 use broker_core::inner_topic::DELAY_QUEUE_INDEX_TOPIC;
 use common_base::tools::now_second;
-use common_base::utils::serialize::{self};
 use common_metrics::mqtt::delay::{record_delay_msg_recover, record_delay_msg_recover_expired};
 use metadata_struct::adapter::adapter_read_config::AdapterReadConfig;
 use metadata_struct::delay_info::DelayMessageIndexInfo;
 use metadata_struct::tenant::DEFAULT_TENANT;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-const MAX_READ_RETRY: u32 = 3;
+/// Reads of the index tried before recovery gives up, one second apart (about 4.5 minutes in
+/// all). Only this node delivers the messages it holds, and after a restart of the whole cluster
+/// the index partitions answer only once their leaders are elected. The wait stays short: until
+/// recovery ends, ordered messages that fall due are held back (`pop.rs`), and on a node just
+/// started the index answers within seconds.
+const MAX_READ_RETRY: u32 = 270;
+const READ_RETRY_WAIT: Duration = Duration::from_secs(1);
 const PROGRESS_LOG_INTERVAL: u64 = 1000;
 
 enum ReadBatch {
@@ -35,7 +41,9 @@ enum ReadBatch {
     Abort,
 }
 
-pub(crate) async fn recover_delay_queue(delay_message_manager: &Arc<DelayMessageManager>) {
+/// Queues the messages this node held before it started. Returns false when it gave up reading
+/// the index, so some may be missing.
+pub(crate) async fn recover_delay_queue(delay_message_manager: &Arc<DelayMessageManager>) -> bool {
     info!("Starting delay queue recovery from persistent storage");
 
     let read_config = AdapterReadConfig {
@@ -47,6 +55,8 @@ pub(crate) async fn recover_delay_queue(delay_message_manager: &Arc<DelayMessage
     let mut total_num = 0;
     let mut last_progress_log = 0;
     let mut retry_count = 0;
+    // A retry saves an entry again, possibly in another partition: queue each id once.
+    let mut seen: HashSet<String> = HashSet::new();
 
     loop {
         let data = match read_delay_index_batch(
@@ -59,7 +69,7 @@ pub(crate) async fn recover_delay_queue(delay_message_manager: &Arc<DelayMessage
         {
             ReadBatch::Data(data) => data,
             ReadBatch::Retry => continue,
-            ReadBatch::Abort => return,
+            ReadBatch::Abort => return false,
         };
 
         if data.is_empty() {
@@ -67,7 +77,8 @@ pub(crate) async fn recover_delay_queue(delay_message_manager: &Arc<DelayMessage
         }
 
         for record in &data {
-            if process_delay_index_record(delay_message_manager, record, &mut total_num).await
+            if process_delay_index_record(delay_message_manager, record, &mut seen, &mut total_num)
+                .await
                 && total_num - last_progress_log >= PROGRESS_LOG_INTERVAL
             {
                 info!(
@@ -85,6 +96,7 @@ pub(crate) async fn recover_delay_queue(delay_message_manager: &Arc<DelayMessage
         "Delay queue recovery completed. Total messages recovered: {}",
         total_num
     );
+    true
 }
 
 async fn read_delay_index_batch(
@@ -122,7 +134,7 @@ async fn read_delay_index_batch(
                 return ReadBatch::Abort;
             }
 
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(READ_RETRY_WAIT).await;
             ReadBatch::Retry
         }
     }
@@ -131,9 +143,10 @@ async fn read_delay_index_batch(
 async fn process_delay_index_record(
     delay_message_manager: &Arc<DelayMessageManager>,
     record: &metadata_struct::storage::record::StorageRecord,
+    seen: &mut HashSet<String>,
     total_num: &mut u64,
 ) -> bool {
-    let delay_info = match serialize::deserialize::<DelayMessageIndexInfo>(&record.data) {
+    let delay_info: DelayMessageIndexInfo = match decode_delay_index_info(&record.data) {
         Ok(info) => info,
         Err(e) => {
             error!(
@@ -144,8 +157,22 @@ async fn process_delay_index_record(
         }
     };
 
+    // The index is shared by the cluster: each node queues the messages it held. An entry
+    // saved before entries named their holder is queued as it always was.
+    if delay_info
+        .holder
+        .is_some_and(|holder| holder != delay_message_manager.broker_id)
+    {
+        return false;
+    }
+    if !seen.insert(delay_info.unique_id.clone()) {
+        return false;
+    }
+
     let now = now_second();
-    if delay_info.target_timestamp < now {
+    // Ordered messages already due go through the queue as well: they are delivered when
+    // recovery ends, sorted with every other one due by then.
+    if delay_info.target_timestamp < now && !is_ordered_protocol(&delay_info.protocol) {
         handle_expired_delay_message(delay_message_manager, delay_info, now).await;
         return false;
     }
@@ -176,6 +203,7 @@ async fn handle_expired_delay_message(
         now - delay_info.target_timestamp
     );
 
+    delay_message_manager.held.hold(&delay_info);
     tokio::spawn(process_expired_delay_message(
         delay_message_manager.clone(),
         delay_info,
@@ -199,6 +227,7 @@ fn update_offsets_from_records(
 mod test {
     use super::*;
     use bytes::Bytes;
+    use common_base::utils::serialize;
     use grpc_clients::pool::ClientPool;
     use metadata_struct::adapter::adapter_record::AdapterWriteRecord;
     use metadata_struct::storage::record::{StorageRecord, StorageRecordMetadata};
@@ -211,6 +240,7 @@ mod test {
                 test_build_storage_driver_manager().await.unwrap(),
                 1,
                 common_config::config::DelayMessageConfig::default(),
+                1,
             )
             .await
             .unwrap(),
@@ -295,8 +325,13 @@ mod test {
         let manager = test_manager().await;
         let mut total = 0;
         assert!(
-            !process_delay_index_record(&manager, &record(3, "shard", vec![1, 2, 3]), &mut total)
-                .await
+            !process_delay_index_record(
+                &manager,
+                &record(3, "shard", vec![1, 2, 3]),
+                &mut HashSet::new(),
+                &mut total
+            )
+            .await
         );
         assert_eq!(total, 0);
     }
@@ -311,11 +346,52 @@ mod test {
             offset: 3,
             target_timestamp: now_second() + 3600,
             retry_count: 0,
+            ..Default::default()
         };
         let data = common_base::utils::serialize::serialize(&info).unwrap();
         let mut total = 0;
-        assert!(!process_delay_index_record(&manager, &record(3, "shard", data), &mut total).await);
+        assert!(
+            !process_delay_index_record(
+                &manager,
+                &record(3, "shard", data),
+                &mut HashSet::new(),
+                &mut total
+            )
+            .await
+        );
         assert_eq!(total, 0);
+    }
+
+    #[tokio::test]
+    async fn index_record_held_by_another_node_is_left_to_it() {
+        use crate::manager::DELAY_PROTOCOL_KAFKA;
+        use crate::pop::spawn_delay_message_pop_threads;
+        use common_base::task::TaskSupervisor;
+
+        let manager = test_manager().await;
+        let supervisor = Arc::new(TaskSupervisor::new());
+        spawn_delay_message_pop_threads(&manager, &supervisor, 1);
+
+        let mut seen = HashSet::new();
+        let mut total = 0;
+        for (unique_id, holder) in [("held-here", 1), ("held-elsewhere", 2)] {
+            let info = DelayMessageIndexInfo {
+                unique_id: unique_id.to_string(),
+                tenant: DEFAULT_TENANT.to_string(),
+                target_topic_name: "target".to_string(),
+                target_timestamp: now_second() + 3600,
+                protocol: DELAY_PROTOCOL_KAFKA.to_string(),
+                holder: Some(holder),
+                ..Default::default()
+            };
+            let data = serialize::serialize(&info).unwrap();
+            process_delay_index_record(&manager, &record(3, "shard", data), &mut seen, &mut total)
+                .await;
+        }
+        assert_eq!(total, 1);
+        assert!(manager.is_message_in_queue("held-here"));
+        assert!(!manager.is_message_in_queue("held-elsewhere"));
+        manager.stop().await.unwrap();
     }
 
     #[tokio::test]
@@ -346,6 +422,7 @@ mod test {
                     max_retries: 2,
                     initial_retry_delay_sec: 60,
                 },
+                1,
             )
             .await
             .unwrap(),
@@ -369,6 +446,7 @@ mod test {
             offset,
             target_timestamp: now_second().saturating_sub(1),
             retry_count: 0,
+            ..Default::default()
         };
         save_delay_index_info(&storage, &delay_info, 1)
             .await
@@ -380,7 +458,15 @@ mod test {
             serialize::serialize(&delay_info).unwrap(),
         );
         let mut recovered = 0;
-        assert!(!process_delay_index_record(&manager, &index_record, &mut recovered).await);
+        assert!(
+            !process_delay_index_record(
+                &manager,
+                &index_record,
+                &mut HashSet::new(),
+                &mut recovered
+            )
+            .await
+        );
 
         tokio::time::timeout(Duration::from_secs(2), async {
             while !manager.is_message_in_queue(unique_id) {

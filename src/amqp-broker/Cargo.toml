@@ -34,6 +34,7 @@ common-config.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 storage-adapter.workspace = true
+delay-message.workspace = true
 dashmap.workspace = true
 bytes.workspace = true
 serde.workspace = true

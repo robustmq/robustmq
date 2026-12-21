@@ -102,6 +102,7 @@ impl BrokerServer {
             broker_cache,
             storage_driver_manager,
             rate_limiter,
+            delay_message_manager: self.nats_params.delay_message_manager.clone(),
             nats_context: Some(NatsContext {
                 cache_manager: nats_cache_manager,
                 subscribe_manager: nats_subscribe_manager,

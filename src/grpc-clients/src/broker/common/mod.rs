@@ -14,11 +14,13 @@
 
 use crate::macros::impl_retriable_request;
 use protocol::broker::broker::{
-    broker_service_client::BrokerServiceClient, FetchAmqpQueueMessageReply,
-    FetchAmqpQueueMessageRequest, GetQosDataByClientIdReply, GetQosDataByClientIdRequest,
-    GetShardSegmentDeleteStatusReply, GetShardSegmentDeleteStatusRequest, QueryReplicaLeoReply,
-    QueryReplicaLeoRequest, SendLastWillMessageReply, SendLastWillMessageRequest,
-    SendShareGroupMessageReply, SendShareGroupMessageRequest, UpdateCacheReply, UpdateCacheRequest,
+    broker_service_client::BrokerServiceClient, CancelDelayMessageReply, CancelDelayMessageRequest,
+    FetchAmqpQueueMessageReply, FetchAmqpQueueMessageRequest, GetQosDataByClientIdReply,
+    GetQosDataByClientIdRequest, GetShardSegmentDeleteStatusReply,
+    GetShardSegmentDeleteStatusRequest, ListHeldDelayMessageReply, ListHeldDelayMessageRequest,
+    QueryReplicaLeoReply, QueryReplicaLeoRequest, SendLastWillMessageReply,
+    SendLastWillMessageRequest, SendShareGroupMessageReply, SendShareGroupMessageRequest,
+    UpdateCacheReply, UpdateCacheRequest,
 };
 use tonic::transport::Channel;
 
@@ -85,4 +87,22 @@ impl_retriable_request!(
     fetch_amqp_queue_message,
     "BrokerService",
     "FetchAmqpQueueMessage"
+);
+
+impl_retriable_request!(
+    ListHeldDelayMessageRequest,
+    BrokerServiceClient<Channel>,
+    ListHeldDelayMessageReply,
+    list_held_delay_message,
+    "BrokerService",
+    "ListHeldDelayMessage"
+);
+
+impl_retriable_request!(
+    CancelDelayMessageRequest,
+    BrokerServiceClient<Channel>,
+    CancelDelayMessageReply,
+    cancel_delay_message,
+    "BrokerService",
+    "CancelDelayMessage"
 );

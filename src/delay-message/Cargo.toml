@@ -33,5 +33,6 @@ common-metrics.workspace = true
 bytes.workspace = true
 grpc-clients.workspace = true
 protocol.workspace = true
+serde.workspace = true
 
 broker-core.workspace = true

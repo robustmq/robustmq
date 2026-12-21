@@ -14,6 +14,7 @@
 
 pub mod amqp;
 pub mod common;
+pub mod delay_message;
 pub mod engine;
 pub mod group_gc;
 pub mod kafka;

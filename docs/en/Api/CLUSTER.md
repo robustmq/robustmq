@@ -1303,6 +1303,30 @@ curl -X POST http://localhost:58080/api/cluster/tenant/update \
 
 ---
 
+### 19. Delayed Messages
+
+> Messages waiting to be delivered later, on every node, whatever set them up: MQTT `$delayed/<seconds>/<topic>`, the mq9 `mq9-delay` header, and the `delay` header of NATS, Kafka and AMQP (a whole number of seconds; for AMQP, in the message properties' header table). A delivered or cancelled message leaves the list.
+
+#### 19.1 Delayed Message List
+- **Endpoint**: `GET /api/cluster/delay-message/list`
+- **Request Parameters**: `limit`, `page`, `sort_field`, `sort_by`, `filter_field`, `filter_values`, `exact_match`
+- `sort_field` and `filter_field`: `id` | `tenant` | `protocol` | `target` | `partition` | `due_time`
+- **Response Example**:
+```json
+{ "code": 0, "data": { "data": [ { "id": "4f0c2b1e9a6d4c0b8e2f", "tenant": "default", "protocol": "kafka", "target": "orders", "partition": 0, "due_time": 1765443600 } ], "total_count": 1 } }
+```
+- `protocol`: `mqtt` | `mq9` | `nats` | `kafka` | `amqp` (`unknown` for a message saved by an older version)
+- `target`: the topic, subject or queue the message will be delivered to; `partition` is given for Kafka only
+- `due_time`: the second (Unix time) the message falls due
+
+#### 19.2 Cancel a Delayed Message
+- **Endpoint**: `POST /api/cluster/delay-message/cancel`
+- **Description**: Cancel a waiting message on whichever node holds it; it is never delivered. A message that is not waiting (never delayed, already delivered or already cancelled) returns an error.
+- **Request Body**: `{ "id": "4f0c2b1e9a6d4c0b8e2f" }`
+- **Response**: Returns `"success"` on success.
+
+---
+
 ## Notes
 
 1. **Response Format**: On success, `code` is `0` and `error` is `null`; on failure, `code` is `100` and `error` contains the error message.

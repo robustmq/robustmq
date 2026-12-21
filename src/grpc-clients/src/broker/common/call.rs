@@ -14,11 +14,12 @@
 
 use common_base::error::common::CommonError;
 use protocol::broker::broker::{
-    FetchAmqpQueueMessageReply, FetchAmqpQueueMessageRequest, GetQosDataByClientIdReply,
-    GetQosDataByClientIdRequest, GetShardSegmentDeleteStatusReply,
-    GetShardSegmentDeleteStatusRequest, QueryReplicaLeoReply, QueryReplicaLeoRequest,
-    SendLastWillMessageReply, SendLastWillMessageRequest, SendShareGroupMessageReply,
-    SendShareGroupMessageRequest, UpdateCacheReply, UpdateCacheRequest,
+    CancelDelayMessageReply, CancelDelayMessageRequest, FetchAmqpQueueMessageReply,
+    FetchAmqpQueueMessageRequest, GetQosDataByClientIdReply, GetQosDataByClientIdRequest,
+    GetShardSegmentDeleteStatusReply, GetShardSegmentDeleteStatusRequest,
+    ListHeldDelayMessageReply, ListHeldDelayMessageRequest, QueryReplicaLeoReply,
+    QueryReplicaLeoRequest, SendLastWillMessageReply, SendLastWillMessageRequest,
+    SendShareGroupMessageReply, SendShareGroupMessageRequest, UpdateCacheReply, UpdateCacheRequest,
 };
 
 use crate::pool::ClientPool;
@@ -69,4 +70,16 @@ generate_broker_call!(
     broker_fetch_amqp_queue_message,
     FetchAmqpQueueMessageRequest,
     FetchAmqpQueueMessageReply
+);
+
+generate_broker_call!(
+    broker_list_held_delay_message,
+    ListHeldDelayMessageRequest,
+    ListHeldDelayMessageReply
+);
+
+generate_broker_call!(
+    broker_cancel_delay_message,
+    CancelDelayMessageRequest,
+    CancelDelayMessageReply
 );

@@ -15,6 +15,7 @@
 use crate::core::audit::{
     record_audit, AuditIdentity, AUDIT_ALLOWED, AUDIT_DENIED, AUDIT_RATE_LIMITED,
 };
+use crate::core::delay::take_delay_header;
 use crate::core::error::{NatsBrokerError, NatsProtocolError};
 use crate::core::subject::{is_inbox_subject, try_get_or_init_subject};
 use crate::core::tenant::get_tenant;
@@ -24,6 +25,7 @@ use crate::nats::subscribe::subject_message_tag;
 use crate::storage::message::MessageStorage;
 use bytes::Bytes;
 use common_config::broker::broker_config;
+use delay_message::manager::{due_second, DELAY_PROTOCOL_NATS};
 use metadata_struct::storage::adapter_record::AdapterWriteRecord;
 use metadata_struct::storage::record::{StorageRecordProtocolData, StorageRecordProtocolDataNats};
 use mq9_core::command::Mq9Command;
@@ -139,6 +141,12 @@ async fn process_pub0(
 ) -> Result<(), NatsBrokerError> {
     let tenant = get_tenant();
 
+    // A `delay` header holds the message back; a bad value refuses it before anything is written.
+    let delay = match header {
+        Some(raw) => take_delay_header(raw).map_err(NatsBrokerError::CommonError)?,
+        None => None,
+    };
+
     try_get_or_init_subject(
         &ctx.cache_manager,
         &ctx.storage_driver_manager,
@@ -152,16 +160,35 @@ async fn process_pub0(
 
     let message = MessageStorage::new(ctx.storage_driver_manager.clone());
     let reply_to_string = reply_to.map(|rt| rt.to_string());
+    let header = match &delay {
+        Some(delay) => delay.header.clone(),
+        None => header.clone(),
+    };
 
     let record = AdapterWriteRecord::new(subject.to_string(), payload.clone())
         .with_tags(vec![subject_message_tag(&tenant, subject)])
         .with_protocol_data(Some(StorageRecordProtocolData {
             nats: Some(StorageRecordProtocolDataNats {
                 reply_to: reply_to_string,
-                header: header.clone(),
+                header,
             }),
             ..Default::default()
         }));
+
+    if let Some(delay) = delay {
+        ctx.delay_message_manager
+            .send(
+                DELAY_PROTOCOL_NATS,
+                &tenant,
+                subject,
+                None,
+                due_second(delay.delay_secs),
+                record,
+            )
+            .await?;
+        return Ok(());
+    }
+
     let _offset = message.write(&tenant, subject, vec![record]).await?;
     Ok(())
 }

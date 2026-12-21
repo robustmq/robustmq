@@ -27,6 +27,7 @@ pub mod acl;
 pub mod blacklist;
 pub mod config;
 pub mod connector;
+pub mod delay_message;
 pub mod health;
 pub mod message;
 pub mod node;

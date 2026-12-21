@@ -28,6 +28,12 @@ The standard properties carried in the Content Header (`content-type`, `content-
 
 > `delivery-mode=2` (persistent) vs. `delivery-mode=1` (non-persistent) currently has no effect on storage behavior — RobustMQ's storage engine persists uniformly per queue and doesn't distinguish per-message persistence flags.
 
+## Delayed Delivery
+
+A message whose `headers` table holds `delay`, a whole number of seconds (an integer, or a string of digits), is accepted at once (with publisher confirms, its `Basic.Ack` comes at once) and routed at once, but no `Basic.Get` or consumer receives it before the delay ends. It is then delivered once to each queue it was routed to, without the `delay` header, its body, properties and other headers unchanged, as if it had been published at that moment. Messages due in the same second keep the order they were published in, and `delay: 0` delivers at once.
+
+A `delay` that is not a whole number of seconds closes the channel with `406 PRECONDITION_FAILED`. Due times are counted in whole seconds. Waiting messages survive a broker restart and are delivered whichever node the publisher and consumers use; the [admin API](../Api/CLUSTER.md) lists them and cancels them (`/api/cluster/delay-message/list`, `/api/cluster/delay-message/cancel`).
+
 ## Reliable Publishing
 
 `Basic.Publish` itself is asynchronous and waits for no acknowledgement. If you need confirmation that a message was actually written successfully, use [Publisher Confirms](./PublisherConfirms.md) (`Confirm.Select`); if you need to be notified when a message can't be routed, use the `mandatory` flag above.

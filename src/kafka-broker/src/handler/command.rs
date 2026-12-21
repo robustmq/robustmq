@@ -17,6 +17,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use broker_core::cache::NodeCacheManager;
 use common_config::broker::broker_config;
+use delay_message::manager::DelayMessageManager;
 use kafka_protocol::messages::ResponseHeader;
 use metadata_struct::connection::NetworkConnection;
 use network_server::command::Command;
@@ -41,6 +42,7 @@ pub struct KafkaHandlerCommand {
     broker_cache: Arc<NodeCacheManager>,
     kafka_cache: Arc<KafkaCacheManager>,
     group_coordinator: Arc<GroupCoordinator>,
+    delay_message_manager: Arc<DelayMessageManager>,
 }
 
 impl KafkaHandlerCommand {
@@ -48,12 +50,14 @@ impl KafkaHandlerCommand {
         storage_driver_manager: Arc<StorageDriverManager>,
         broker_cache: Arc<NodeCacheManager>,
         kafka_cache: Arc<KafkaCacheManager>,
+        delay_message_manager: Arc<DelayMessageManager>,
     ) -> Self {
         KafkaHandlerCommand {
             storage_driver_manager,
             broker_cache,
             kafka_cache: kafka_cache.clone(),
             group_coordinator: Arc::new(GroupCoordinator::new(kafka_cache)),
+            delay_message_manager,
         }
     }
 }
@@ -107,7 +111,13 @@ impl KafkaHandlerCommand {
         let resp_packet = match &wrapper.packet {
             // Core Data Plane
             KafkaPacket::ProduceReq(req) => {
-                produce::process_produce(&self.storage_driver_manager, &self.kafka_cache, req).await
+                produce::process_produce(
+                    &self.storage_driver_manager,
+                    &self.kafka_cache,
+                    &self.delay_message_manager,
+                    req,
+                )
+                .await
             }
             KafkaPacket::FetchReq(req) => {
                 fetch::process_fetch(&self.storage_driver_manager, &self.kafka_cache, req).await
@@ -408,10 +418,12 @@ pub fn create_command(
     storage_driver_manager: Arc<StorageDriverManager>,
     broker_cache: Arc<NodeCacheManager>,
     kafka_cache: Arc<KafkaCacheManager>,
+    delay_message_manager: Arc<DelayMessageManager>,
 ) -> Arc<Box<dyn Command + Send + Sync>> {
     Arc::new(Box::new(KafkaHandlerCommand::new(
         storage_driver_manager,
         broker_cache,
         kafka_cache,
+        delay_message_manager,
     )))
 }

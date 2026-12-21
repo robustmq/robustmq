@@ -26,6 +26,7 @@ use crate::{
         blacklist::{blacklist_create, blacklist_delete, blacklist_list},
         config::{cluster_config_get, cluster_config_set},
         connector::{connector_create, connector_delete, connector_detail, connector_list},
+        delay_message::{delay_message_cancel, delay_message_list},
         health::{health_cluster, health_node, health_ready},
         message::{read_message, send_message},
         node::node_leave,
@@ -241,6 +242,12 @@ impl AdminServer {
             // message
             .route(CLUSTER_MESSAGE_SEND_PATH, post(send_message))
             .route(CLUSTER_MESSAGE_READ_PATH, post(read_message))
+            // delay message
+            .route(CLUSTER_DELAY_MESSAGE_LIST_PATH, get(delay_message_list))
+            .route(
+                CLUSTER_DELAY_MESSAGE_CANCEL_PATH,
+                post(delay_message_cancel),
+            )
     }
 
     fn mqtt_route(&self) -> Router<Arc<HttpState>> {
