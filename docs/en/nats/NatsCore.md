@@ -121,6 +121,16 @@ nats pub --header "Content-Type:application/json" \
          orders.created '{"order_id":"001"}'
 ```
 
+### Delayed Delivery
+
+Add a `delay` header holding a whole number of seconds to an `HPUB`, and the message is accepted at once and delivered once when the delay ends, to the subscribers of its subject at that moment (queue groups included). Nobody receives it before then. It arrives without the `delay` header, its payload, reply subject and other headers unchanged, as if it had been published at that moment. Messages due in the same second arrive in the order they were published, and `delay: 0` delivers at once.
+
+```bash
+nats pub --header "delay:30" orders.reminder '{"order_id":"001"}'
+```
+
+A value that is not a whole number of seconds (`5.5`, `5s`, `-5`, empty) is refused with `-ERR`. Due times are counted in whole seconds. Waiting messages survive a broker restart and are delivered whichever node the publisher and subscribers use; the [admin API](../Api/CLUSTER.md) lists them and cancels them (`/api/cluster/delay-message/list`, `/api/cluster/delay-message/cancel`). MQTT's `$delayed/<seconds>/<topic>` and mq9's `mq9-delay` header work the same way.
+
 ---
 
 ## Pub/Sub

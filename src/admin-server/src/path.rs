@@ -110,6 +110,10 @@ pub const MQTT_BAN_LOG_LIST_PATH: &str = "/mqtt/ban-log/list";
 pub const CLUSTER_MESSAGE_SEND_PATH: &str = "/cluster/message/send";
 pub const CLUSTER_MESSAGE_READ_PATH: &str = "/cluster/message/read";
 
+// Cluster Delay Message
+pub const CLUSTER_DELAY_MESSAGE_LIST_PATH: &str = "/cluster/delay-message/list";
+pub const CLUSTER_DELAY_MESSAGE_CANCEL_PATH: &str = "/cluster/delay-message/cancel";
+
 // ── /storage-engine ───────────────────────────────────────────────────────────
 
 pub const STORAGE_ENGINE_SHARD_LIST_PATH: &str = "/storage-engine/shard/list";

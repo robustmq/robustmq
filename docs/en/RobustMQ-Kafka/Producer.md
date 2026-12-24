@@ -49,6 +49,12 @@ The per-batch size limit is governed by `max.message.bytes`, default **1048588**
 - **Producer-side compression is fully supported**: clients may compress batches with gzip, snappy, lz4, or zstd, and the broker decompresses on unpacking.
 - **Consumer-side compression follows the topic config**: the `RecordBatch` in a `Fetch` response is re-encoded according to the topic's `compression.type` — `gzip` / `snappy` / `lz4` / `zstd` / `uncompressed` (case-insensitive). When unset or `producer`, it returns uncompressed batches because storage keeps decoded records and cannot restore the producer's original codec. Config changes take effect after the broker-local cache expires (about 5 seconds).
 
+## Delayed Delivery
+
+A record with a `delay` header holding a whole number of seconds is accepted at once and appended to its partition when the delay ends: no `Fetch` returns it before then. It is appended once, without the `delay` header, its key, value and other headers unchanged, after the records written while it waited, and with its delivery time as its timestamp, as if it had been produced at that moment. Records due in the same second keep the order they were produced in. The other records of the batch are written at once; `delay: 0` is written at once.
+
+A `delay` that is not a whole number of seconds refuses the whole batch with `INVALID_RECORD`, before anything is written. Due times are counted in whole seconds. Waiting records survive a broker restart and wait whichever node they were produced to; the [admin API](../Api/CLUSTER.md) lists them and cancels them (`/api/cluster/delay-message/list`, `/api/cluster/delay-message/cancel`).
+
 ## Known Limits
 
 | Item | Status |

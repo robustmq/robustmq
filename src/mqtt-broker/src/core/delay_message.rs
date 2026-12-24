@@ -19,6 +19,7 @@ use bytes::Bytes;
 use common_base::tools::now_second;
 use delay_message::manager::{
     DelayMessageManager, DELAY_MESSAGE_FLAG, DELAY_MESSAGE_RECV_MS, DELAY_MESSAGE_TARGET_MS,
+    DELAY_PROTOCOL_MQTT,
 };
 use metadata_struct::storage::adapter_record::{AdapterWriteRecord, RecordHeader};
 
@@ -120,7 +121,14 @@ pub async fn save_delay_message(
         .with_header(headers);
 
     delay_message_manager
-        .send(tenant, target_shard_name, trigger_time, record)
+        .send(
+            DELAY_PROTOCOL_MQTT,
+            tenant,
+            target_shard_name,
+            None,
+            trigger_time,
+            record,
+        )
         .await?;
 
     Ok(None)

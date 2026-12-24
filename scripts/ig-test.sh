@@ -20,17 +20,17 @@ START_BROKER=false
 for arg in "$@"; do
     case "$arg" in
         --start-broker) START_BROKER=true ;;
-        core|mqtt|nats|mq9|kafka|amqp) SUITE="$arg" ;;
+        core|mqtt|nats|mq9|kafka|amqp|delay) SUITE="$arg" ;;
         *)
             echo "Unknown argument: $arg"
-            echo "Usage: $0 <core|mqtt|nats|mq9|kafka|amqp> [--start-broker]"
+            echo "Usage: $0 <core|mqtt|nats|mq9|kafka|amqp|delay> [--start-broker]"
             exit 1
             ;;
     esac
 done
 
 if [ -z "$SUITE" ]; then
-    echo "Usage: $0 <core|mqtt|nats|mq9|kafka|amqp> [--start-broker]"
+    echo "Usage: $0 <core|mqtt|nats|mq9|kafka|amqp|delay> [--start-broker]"
     exit 1
 fi
 
@@ -343,6 +343,16 @@ case "$SUITE" in
     mq9)
         echo "Running MQ9 integration tests..."
         run_mod_submodule mq9
+        ;;
+    delay)
+        echo "Running delayed-delivery integration tests..."
+        # Five at a time: the tests share the cluster and mostly wait out their delays.
+        # .config/nextest.toml runs the ones that restart nodes alone.
+        cargo nextest run --fail-fast \
+          --test-threads=5 \
+          --package robustmq-test \
+          --test mod \
+          -E 'test(/^delay_message::/)'
         ;;
     kafka)
         echo "Running Kafka integration tests..."

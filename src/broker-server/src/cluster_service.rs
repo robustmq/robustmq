@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use crate::update_cache::update_cache;
+use admin_server::cluster::delay_message::held_part_reply;
 use amqp_broker::broker::AmqpBrokerServerParams;
 use amqp_broker::push::queue::deliver_to_local_connection;
 use amqp_broker::storage::offset::OffsetStorage;
@@ -26,11 +27,13 @@ use nats_broker::broker::NatsBrokerServerParams;
 use nats_broker::push::nats_fanout::send_packet;
 use protocol::broker::broker::{
     broker_service_server::BrokerService, send_share_group_message_request::Detail,
-    FetchAmqpQueueMessageReply, FetchAmqpQueueMessageRequest, GetQosDataByClientIdReply,
-    GetQosDataByClientIdRequest, GetShardSegmentDeleteStatusReply,
-    GetShardSegmentDeleteStatusRequest, QueryReplicaLeoReply, QueryReplicaLeoRequest,
-    SendLastWillMessageReply, SendLastWillMessageRequest, SendShareGroupMessageReply,
-    SendShareGroupMessageRequest, ShardSegmentDeleteStatus, UpdateCacheReply, UpdateCacheRequest,
+    CancelDelayMessageReply, CancelDelayMessageRequest, FetchAmqpQueueMessageReply,
+    FetchAmqpQueueMessageRequest, GetQosDataByClientIdReply, GetQosDataByClientIdRequest,
+    GetShardSegmentDeleteStatusReply, GetShardSegmentDeleteStatusRequest,
+    ListHeldDelayMessageReply, ListHeldDelayMessageRequest, QueryReplicaLeoReply,
+    QueryReplicaLeoRequest, SendLastWillMessageReply, SendLastWillMessageRequest,
+    SendShareGroupMessageReply, SendShareGroupMessageRequest, ShardSegmentDeleteStatus,
+    UpdateCacheReply, UpdateCacheRequest,
 };
 use std::sync::Arc;
 use storage_engine::core::delete::{segment_already_delete, shard_already_delete};
@@ -254,6 +257,29 @@ impl BrokerService for GrpcBrokerService {
             offset,
             index_offset,
         }))
+    }
+
+    async fn list_held_delay_message(
+        &self,
+        request: Request<ListHeldDelayMessageRequest>,
+    ) -> Result<Response<ListHeldDelayMessageReply>, Status> {
+        let req = request.into_inner();
+        held_part_reply(&self.mqtt_params.delay_message_manager, &req.query)
+            .map(Response::new)
+            .map_err(Status::invalid_argument)
+    }
+
+    async fn cancel_delay_message(
+        &self,
+        request: Request<CancelDelayMessageRequest>,
+    ) -> Result<Response<CancelDelayMessageReply>, Status> {
+        let req = request.into_inner();
+        self.mqtt_params
+            .delay_message_manager
+            .cancel_waiting(&req.unique_id)
+            .await
+            .map(|cancelled| Response::new(CancelDelayMessageReply { cancelled }))
+            .map_err(|e| Status::internal(e.to_string()))
     }
 
     async fn query_replica_leo(

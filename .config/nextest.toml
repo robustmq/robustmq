@@ -64,6 +64,9 @@ serial-integration = { max-threads = 1 }
 # Quick unit tests can run in parallel
 parallel = { max-threads = 14 }
 
+# The delayed-delivery comparison tests load the brokers most: one at a time
+delay-tables = { max-threads = 1 }
+
 # Override settings per test
 [[profile.default.overrides]]
 # Integration tests - run serially and with longer timeout
@@ -75,6 +78,34 @@ slow-timeout = { period = "120s" }
 # Unit tests - run in parallel
 filter = 'test(test_)'
 test-group = 'parallel'
+
+# Delayed delivery (tests/tests/delay_message, `make ig-test-delay`). The tests share one cluster and
+# mostly wait out their delays. The two that restart nodes and the one that pages through the whole
+# list run alone, first; the comparison tables run one at a time; the test that deletes a target
+# under a waiting message runs alone and last, so a broken delay store fails no other test.
+[[profile.default.overrides]]
+filter = 'test(=delay_message::delay_delivery::delayed_messages_survive_a_restart_of_every_node) | test(=delay_message::delay_delivery::restarting_one_node_delivers_each_message_once) | test(=delay_message::delay_delivery::admin_list_pages_and_sorts_like_the_other_lists)'
+threads-required = 'num-test-threads'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'test(=delay_message::delay_delivery::kafka_delayed_record_arrives_as_if_produced_then) | test(=delay_message::delay_delivery::amqp_delayed_message_arrives_as_if_published_then) | test(=delay_message::delay_delivery::nats_delayed_message_arrives_as_if_published_then)'
+test-group = 'delay-tables'
+threads-required = 2
+priority = 55
+
+[[profile.default.overrides]]
+filter = 'test(=delay_message::delay_delivery::nats_and_amqp_messages_due_together_keep_publish_order)'
+test-group = 'delay-tables'
+
+[[profile.default.overrides]]
+filter = 'test(=delay_message::delay_delivery::admin_cancel_stops_a_waiting_message_from_any_node) | test(=delay_message::delay_delivery::delay_holds_whichever_node_publisher_and_consumers_use)'
+priority = 50
+
+[[profile.default.overrides]]
+filter = 'test(=delay_message::delay_delivery::target_deleted_under_a_waiting_message_harms_no_other)'
+threads-required = 'num-test-threads'
+priority = -100
 
 # Script settings - removed as not needed for this project
 # [script]

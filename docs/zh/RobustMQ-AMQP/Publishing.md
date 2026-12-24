@@ -28,6 +28,12 @@ Content Header 携带的标准属性(`content-type`、`content-encoding`、`deli
 
 > `delivery-mode=2`(持久化)与 `delivery-mode=1`(非持久化)目前不影响存储行为——RobustMQ 的存储引擎按队列统一持久化,不区分单条消息的持久化标志。
 
+## 延迟投递
+
+`headers` 表中带有 `delay`(整数秒,可为整数或数字字符串)的消息会被立即接受(开启 publisher confirms 时,`Basic.Ack` 会立即返回),并立即完成路由,但在延迟结束之前任何 `Basic.Get` 或消费者都收不到它。之后它会投递到所路由的每个队列各一次,去掉 `delay` header,body、属性和其他 header 保持不变,如同在那一刻发布。同一秒到期的消息保持发布顺序,`delay: 0` 立即投递。
+
+不是整数秒的 `delay` 会以 `406 PRECONDITION_FAILED` 关闭 channel。到期时间以整秒计算。等待中的消息在 Broker 重启后仍会投递,与发布者和消费者连接哪个节点无关;可通过 [Admin API](../Api/CLUSTER.md) 列出和取消(`/api/cluster/delay-message/list`、`/api/cluster/delay-message/cancel`)。
+
 ## 可靠发布
 
 `Basic.Publish` 本身是异步的,不等待任何回执。如果需要确认消息是否真正写入成功,使用 [Publisher Confirm](./PublisherConfirms.md)(`Confirm.Select`);如果需要在路由不到队列时得到通知,使用上面的 `mandatory` 标志。

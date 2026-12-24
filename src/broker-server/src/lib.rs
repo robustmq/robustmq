@@ -269,6 +269,7 @@ impl BrokerServer {
                 storage_driver_manager.clone(),
                 5,
                 config.delay_message.clone(),
+                config.broker_id,
             )
             .await
             {
@@ -515,6 +516,7 @@ impl BrokerServer {
             self.kafka_params.storage_driver_manager.clone(),
             self.broker_cache.clone(),
             self.kafka_params.kafka_cache.clone(),
+            self.nats_params.delay_message_manager.clone(),
         ));
         let amqp_cmd = Some(amqp_broker::handler::command::create_command_with_state(
             self.amqp_params.storage_driver_manager.clone(),
@@ -522,6 +524,7 @@ impl BrokerServer {
             self.amqp_params.security_manager.clone(),
             self.amqp_params.client_pool.clone(),
             self.amqp_params.push_manager.clone(),
+            self.nats_params.delay_message_manager.clone(),
         ));
         let nats_cmd = Some(nats_broker::handler::command::create_command(
             self.connection_manager.clone(),

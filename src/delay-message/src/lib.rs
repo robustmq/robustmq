@@ -13,6 +13,7 @@
 // limitations under the License.
 
 pub mod delay;
+pub mod held;
 pub mod manager;
 pub mod pop;
 pub mod recover;

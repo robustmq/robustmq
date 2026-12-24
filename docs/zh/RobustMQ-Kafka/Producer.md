@@ -49,6 +49,12 @@
 - **生产侧压缩全部支持**:客户端可用 gzip、snappy、lz4、zstd 压缩批次,Broker 在解批时解压。
 - **消费侧压缩按 topic 配置**:`Fetch` 响应的 `RecordBatch` 按 topic 的 `compression.type` 重新编码,支持 `gzip` / `snappy` / `lz4` / `zstd` / `uncompressed`(大小写不敏感)。未配置或为 `producer` 时返回未压缩批次——存储保存的是解码后的 record,无法还原生产端原始压缩编码。配置变更会在 broker 本地缓存(约 5 秒)后生效。
 
+## 延迟投递
+
+带有 `delay` header(值为整数秒)的 record 会被立即接受,并在延迟结束时追加到其分区:在此之前任何 `Fetch` 都读不到它。它只被追加一次,去掉 `delay` header,key、value 和其他 header 保持不变,位于它等待期间写入的 record 之后,时间戳为投递时间,如同在那一刻生产。同一秒到期的 record 保持生产顺序。批次中的其他 record 立即写入;`delay: 0` 立即写入。
+
+不是整数秒的 `delay` 会使整个批次以 `INVALID_RECORD` 被拒绝,且不写入任何内容。到期时间以整秒计算。等待中的 record 在 Broker 重启后仍会投递,与生产到哪个节点无关;可通过 [Admin API](../Api/CLUSTER.md) 列出和取消(`/api/cluster/delay-message/list`、`/api/cluster/delay-message/cancel`)。
+
 ## 已知限制
 
 | 项 | 状态 |

@@ -18,6 +18,9 @@ use crate::core::cache::{KafkaCacheManager, SequenceCheck};
 use crate::handler::tenant::get_tenant;
 use common_base::error::common::CommonError;
 use common_config::broker::broker_config;
+use delay_message::manager::{
+    due_second, parse_delay_seconds, DelayMessageManager, DELAY_HEADER, DELAY_PROTOCOL_KAFKA,
+};
 use futures_util::future::join_all;
 use kafka_protocol::error::ResponseError;
 use kafka_protocol::messages::produce_request::{PartitionProduceData, TopicProduceData};
@@ -39,6 +42,7 @@ use crate::core::constants::{
 pub async fn process_produce(
     sdm: &Arc<StorageDriverManager>,
     cache: &Arc<KafkaCacheManager>,
+    delay: &Arc<DelayMessageManager>,
     req: &ProduceRequest,
 ) -> Option<KafkaPacket> {
     let start = std::time::Instant::now();
@@ -74,7 +78,7 @@ pub async fn process_produce(
     let topic_responses = join_all(
         req.topic_data
             .iter()
-            .map(|topic_data| produce_to_topic(sdm, cache, topic_data, req.acks)),
+            .map(|topic_data| produce_to_topic(sdm, cache, delay, topic_data, req.acks)),
     )
     .await;
 
@@ -193,9 +197,101 @@ fn adapter_record_from_kafka(topic_name: &str, record: Record) -> AdapterWriteRe
     adapter_record
 }
 
+/// Takes the `delay` header off each record. Returns each record's delay (`None`: no header),
+/// or the reason the first bad value is refused. A record keeps its other headers; one left
+/// with none has none, as if it had been produced without the header.
+fn take_record_delays(records: &mut [AdapterWriteRecord]) -> Result<Vec<Option<u64>>, String> {
+    let mut delays = Vec::with_capacity(records.len());
+    for record in records.iter_mut() {
+        let mut delay_secs = None;
+        let mut emptied = false;
+        if let Some(headers) = record.header.as_mut() {
+            if headers.iter().any(|h| h.name == DELAY_HEADER) {
+                for header in headers.iter().filter(|h| h.name == DELAY_HEADER) {
+                    let secs = parse_delay_seconds(&header.value)?;
+                    delay_secs.get_or_insert(secs);
+                }
+                headers.retain(|h| h.name != DELAY_HEADER);
+                emptied = headers.is_empty();
+            }
+        }
+        if emptied {
+            record.header = None;
+        }
+        delays.push(delay_secs);
+    }
+    Ok(delays)
+}
+
+/// Writes a batch some of whose records are delayed: those are saved in the delay store (one
+/// write of their copies, one of their index entries), the rest are appended now, and only
+/// then are the saved ones queued, to be appended to this partition when due. If any part
+/// fails, the saved records are deleted before any of them could be delivered, so the batch
+/// fails whole.
+#[allow(clippy::too_many_arguments)]
+async fn write_with_delays(
+    driver: &ArcStorageAdapter,
+    delay: &Arc<DelayMessageManager>,
+    topic_name: &str,
+    partition: u32,
+    shard_name: &str,
+    records: Vec<AdapterWriteRecord>,
+    delays: Vec<Option<u64>>,
+    acks: i16,
+) -> Result<Vec<AdapterWriteRespRow>, CommonError> {
+    let mut now_records = Vec::new();
+    let mut delayed = Vec::new();
+    for (record, delay_secs) in records.into_iter().zip(delays) {
+        match delay_secs {
+            Some(delay_secs) => delayed.push((due_second(delay_secs), record)),
+            None => now_records.push(record),
+        }
+    }
+    let saved = delay
+        .save_batch(
+            DELAY_PROTOCOL_KAFKA,
+            get_tenant(),
+            topic_name,
+            Some(partition),
+            delayed,
+        )
+        .await?;
+
+    let result = if now_records.is_empty() {
+        Ok(Vec::new())
+    } else {
+        driver.write(shard_name, &now_records, acks as i8).await
+    };
+    let failed = match &result {
+        Ok(rows) => rows.iter().any(|r| r.is_error()),
+        Err(_) => true,
+    };
+    if failed {
+        if let Err(e) = delay.discard_batch(&saved).await {
+            warn!(
+                "Kafka Produce failed to withdraw the {} delayed records of a refused batch: {}",
+                saved.len(),
+                e
+            );
+        }
+        return result;
+    }
+
+    // Saved, so not lost if this fails: the node's next recovery queues what is missing.
+    let count = saved.len();
+    if let Err(e) = delay.enqueue_batch(saved) {
+        warn!(
+            "Kafka Produce saved {} delayed records but could not queue them all: {}",
+            count, e
+        );
+    }
+    result
+}
+
 async fn produce_to_partition(
     driver: &ArcStorageAdapter,
     cache: &Arc<KafkaCacheManager>,
+    delay: &Arc<DelayMessageManager>,
     topic: &Topic,
     topic_name: &str,
     partition_data: &PartitionProduceData,
@@ -219,13 +315,26 @@ async fn produce_to_partition(
         return produce_partition_error(partition_data.index, ResponseError::MessageTooLarge);
     }
 
-    let Some(decoded) = decode_produce_records(topic_name, records) else {
+    let Some(mut decoded) = decode_produce_records(topic_name, records) else {
         return produce_partition_error(partition_data.index, ResponseError::CorruptMessage);
     };
 
     if decoded.records.is_empty() {
         return produce_partition_ok(partition_data.index, NO_BASE_OFFSET);
     }
+
+    // A `delay` header holds a record back. One bad value refuses the whole batch before
+    // anything is appended or the producer's sequence moves.
+    let delays = match take_record_delays(&mut decoded.records) {
+        Ok(delays) => delays,
+        Err(reason) => {
+            warn!(
+                "Kafka Produce refused for {}[{}]: {}",
+                topic_name, partition_data.index, reason
+            );
+            return produce_partition_error(partition_data.index, ResponseError::InvalidRecord);
+        }
+    };
 
     // Shard for this partition was already resolved once at the topic level
     // (see `produce_to_topic`), so no per-partition topic/driver lookup here.
@@ -266,22 +375,38 @@ async fn produce_to_partition(
         }
     }
 
-    let result = driver.write(shard_name, &decoded.records, acks as i8).await;
+    let batch_len = decoded.records.len();
+    let result = if delays.iter().all(Option::is_none) {
+        driver.write(shard_name, &decoded.records, acks as i8).await
+    } else {
+        write_with_delays(
+            driver,
+            delay,
+            topic_name,
+            partition_data.index as u32,
+            shard_name,
+            decoded.records,
+            delays,
+            acks,
+        )
+        .await
+    };
 
     if idempotent {
         if let Ok(rows) = &result {
             if !rows.iter().any(|r| r.is_error()) {
-                if let Some(base_offset) = rows.first().map(|r| r.offset as i64) {
-                    let last_seq = decoded.base_sequence + decoded.records.len() as i32 - 1;
-                    cache.record_producer_sequence(
-                        decoded.producer_id,
-                        decoded.producer_epoch,
-                        shard_name,
-                        decoded.base_sequence,
-                        last_seq,
-                        base_offset,
-                    );
-                }
+                // A batch whose records are all delayed appends nothing yet, but its
+                // sequence numbers are spent all the same.
+                let base_offset = rows.first().map_or(NO_BASE_OFFSET, |r| r.offset as i64);
+                let last_seq = decoded.base_sequence + batch_len as i32 - 1;
+                cache.record_producer_sequence(
+                    decoded.producer_id,
+                    decoded.producer_epoch,
+                    shard_name,
+                    decoded.base_sequence,
+                    last_seq,
+                    base_offset,
+                );
             }
         }
     }
@@ -344,6 +469,7 @@ fn classify_write_error(e: &CommonError) -> ResponseError {
 async fn produce_to_topic(
     sdm: &Arc<StorageDriverManager>,
     cache: &Arc<KafkaCacheManager>,
+    delay: &Arc<DelayMessageManager>,
     topic_data: &TopicProduceData,
     acks: i16,
 ) -> TopicProduceResponse {
@@ -370,7 +496,7 @@ async fn produce_to_topic(
         topic_data
             .partition_data
             .iter()
-            .map(|p| produce_to_partition(&driver, cache, &topic, &topic_name, p, acks)),
+            .map(|p| produce_to_partition(&driver, cache, delay, &topic, &topic_name, p, acks)),
     )
     .await;
 
@@ -625,5 +751,56 @@ mod tests {
     fn decode_produce_records_rejects_garbage() {
         let garbage = bytes::Bytes::from_static(b"not a valid record batch");
         assert!(decode_produce_records("my-topic", &garbage).is_none());
+    }
+
+    fn record_with_headers(headers: &[(&str, &str)]) -> AdapterWriteRecord {
+        let record = AdapterWriteRecord::new("t", b"v".to_vec());
+        if headers.is_empty() {
+            return record;
+        }
+        record.with_header(
+            headers
+                .iter()
+                .map(|(name, value)| RecordHeader {
+                    name: name.to_string(),
+                    value: value.to_string(),
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn take_record_delays_strips_the_header_and_reads_each_record() {
+        let mut records = vec![
+            record_with_headers(&[("delay", "5")]),
+            record_with_headers(&[("trace", "a")]),
+            record_with_headers(&[("trace", "b"), ("delay", "0"), ("x", "")]),
+            record_with_headers(&[]),
+        ];
+        let delays = take_record_delays(&mut records).unwrap();
+        assert_eq!(delays, vec![Some(5), None, Some(0), None]);
+        assert!(records[0].header.is_none());
+        assert_eq!(records[1].header().len(), 1);
+        let names: Vec<&str> = records[2]
+            .header()
+            .iter()
+            .map(|h| h.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["trace", "x"]);
+        assert!(records[3].header.is_none());
+    }
+
+    #[test]
+    fn take_record_delays_refuses_a_batch_with_one_bad_value() {
+        for bad in ["abc", "", "5.5", "5s", "-1"] {
+            let mut records = vec![
+                record_with_headers(&[("delay", "5")]),
+                record_with_headers(&[("delay", bad)]),
+            ];
+            assert!(
+                take_record_delays(&mut records).is_err(),
+                "{bad:?} accepted"
+            );
+        }
     }
 }

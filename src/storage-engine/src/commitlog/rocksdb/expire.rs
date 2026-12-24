@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use crate::{commitlog::rocksdb::engine::RocksDBStorageEngine, core::error::StorageEngineError};
+use broker_core::inner_topic::{DELAY_QUEUE_INDEX_TOPIC, DELAY_QUEUE_MESSAGE_TOPIC};
 use common_base::{
     error::{common::CommonError, ResultCommonError},
     tools::{loop_select_ticket, now_second},
@@ -25,6 +26,10 @@ use rocksdb_engine::keys::engine::{
     key_index_key, record_key, record_prefix, tag_index_key, timestamp_index_key,
 };
 use tokio::sync::broadcast;
+
+fn is_delay_store_topic(topic_name: &str) -> bool {
+    topic_name == DELAY_QUEUE_MESSAGE_TOPIC || topic_name == DELAY_QUEUE_INDEX_TOPIC
+}
 
 impl RocksDBStorageEngine {
     pub async fn start_expire_thread(&self, stop_sx: &broadcast::Sender<bool>) {
@@ -43,6 +48,9 @@ impl RocksDBStorageEngine {
             .shards
             .iter()
             .filter(|e| e.value().config.storage_type == StorageType::EngineRocksDB)
+            // A delayed message may wait longer than the retention: only its delivery or
+            // cancel removes it.
+            .filter(|e| !is_delay_store_topic(&e.value().topic_name))
             .map(|e| e.value().clone())
             .collect();
 
@@ -178,6 +186,15 @@ mod tests {
     };
     use rocksdb_engine::test::test_rocksdb_instance;
     use std::sync::Arc;
+
+    #[test]
+    fn delay_store_topics_outlive_the_retention() {
+        use super::is_delay_store_topic;
+        use broker_core::inner_topic::{DELAY_QUEUE_INDEX_TOPIC, DELAY_QUEUE_MESSAGE_TOPIC};
+        assert!(is_delay_store_topic(DELAY_QUEUE_MESSAGE_TOPIC));
+        assert!(is_delay_store_topic(DELAY_QUEUE_INDEX_TOPIC));
+        assert!(!is_delay_store_topic("orders"));
+    }
 
     #[tokio::test]
     async fn test_scan_and_delete_expire_data() {
